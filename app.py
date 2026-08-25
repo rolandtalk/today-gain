@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small Railway service for completed-session MarketData.app closes."""
+"""Small Railway service for MarketData.app quotes and completed closes."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 
 MARKETDATA_BASE_URL = "https://api.marketdata.app/v1/stocks/candles/D"
+MARKETDATA_QUOTES_URL = "https://api.marketdata.app/v1/stocks/quotes"
 NEW_YORK = ZoneInfo("America/New_York")
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,14}$")
 
@@ -82,6 +83,51 @@ def fetch_candles(symbol: str, source_market_date: date, token: str) -> list[dic
     return _validate_payload(payload)
 
 
+def _validate_quote_payload(payload: Any, requested: list[str]) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or payload.get("s") != "ok":
+        raise AppError(HTTPStatus.BAD_GATEWAY, "MarketData.app returned an invalid quote response")
+    symbols, lasts, updated = payload.get("symbol"), payload.get("last"), payload.get("updated")
+    if not all(isinstance(values, list) for values in (symbols, lasts, updated)):
+        raise AppError(HTTPStatus.BAD_GATEWAY, "Provider returned invalid quote arrays")
+    if not (len(symbols) == len(lasts) == len(updated)):
+        raise AppError(HTTPStatus.BAD_GATEWAY, "Provider returned misaligned quote arrays")
+
+    rows = []
+    for symbol, last, timestamp in zip(symbols, lasts, updated):
+        if not isinstance(symbol, str) or isinstance(last, bool) or not isinstance(last, (int, float)):
+            raise AppError(HTTPStatus.BAD_GATEWAY, "Provider returned an invalid last price")
+        try:
+            quote_time = datetime.fromtimestamp(int(timestamp), NEW_YORK)
+        except (TypeError, ValueError, OSError) as exc:
+            raise AppError(HTTPStatus.BAD_GATEWAY, "Provider returned an invalid quote timestamp") from exc
+        rows.append({"symbol": symbol.upper(), "last": float(last), "updated": quote_time.isoformat()})
+    found = {row["symbol"] for row in rows}
+    missing = [symbol for symbol in requested if symbol not in found]
+    if missing:
+        raise AppError(HTTPStatus.UNPROCESSABLE_ENTITY, f"No last price for: {','.join(missing)}")
+    return rows
+
+
+def fetch_last_prices(symbols: list[str], token: str) -> dict[str, Any]:
+    query = urllib.parse.urlencode({"symbols": ",".join(symbols), "extended": "false"})
+    request = urllib.request.Request(
+        f"{MARKETDATA_QUOTES_URL}/?{query}",
+        headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            payload = json.load(response)
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise AppError(HTTPStatus.BAD_GATEWAY, "MarketData.app quote request failed") from exc
+    return {
+        "status": "ok",
+        "provider": "marketdata.app",
+        "price_type": "last",
+        "extended_hours": False,
+        "quotes": _validate_quote_payload(payload, symbols),
+    }
+
+
 def completed_close_result(
     symbol: str,
     source_market_date: date,
@@ -133,12 +179,22 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/healthz":
             self._json(HTTPStatus.OK, health_payload())
             return
-        if parsed.path != "/v1/us/daily-closes":
+        if parsed.path not in ("/v1/us/daily-closes", "/v1/us/last-prices"):
             self._json(HTTPStatus.NOT_FOUND, {"status": "error", "error": "Not found"})
             return
 
         try:
             params = urllib.parse.parse_qs(parsed.query)
+            token = os.environ.get("MARKETDATA_TOKEN", "")
+            if not token:
+                raise AppError(HTTPStatus.SERVICE_UNAVAILABLE, "MarketData.app is not configured")
+            if parsed.path == "/v1/us/last-prices":
+                raw_symbols = params.get("symbols", [""])[0]
+                symbols = [item.strip().upper() for item in raw_symbols.split(",") if item.strip()]
+                if not symbols or len(symbols) > 100 or any(not SYMBOL_RE.fullmatch(item) for item in symbols):
+                    raise AppError(HTTPStatus.BAD_REQUEST, "symbols must be 1-100 comma-separated US symbols")
+                self._json(HTTPStatus.OK, fetch_last_prices(list(dict.fromkeys(symbols)), token))
+                return
             symbol = params.get("symbol", [""])[0].strip().upper()
             source_text = params.get("source_market_date", [""])[0].strip()
             if not SYMBOL_RE.fullmatch(symbol):
@@ -147,9 +203,6 @@ class Handler(BaseHTTPRequestHandler):
                 source_market_date = date.fromisoformat(source_text)
             except ValueError as exc:
                 raise AppError(HTTPStatus.BAD_REQUEST, "source_market_date must be YYYY-MM-DD") from exc
-            token = os.environ.get("MARKETDATA_TOKEN", "")
-            if not token:
-                raise AppError(HTTPStatus.SERVICE_UNAVAILABLE, "MarketData.app is not configured")
             self._json(HTTPStatus.OK, completed_close_result(symbol, source_market_date, token))
         except AppError as exc:
             self._json(exc.status, {"status": "error", "error": exc.message})

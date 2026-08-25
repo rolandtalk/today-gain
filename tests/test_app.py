@@ -41,5 +41,20 @@ class HealthTests(unittest.TestCase):
         self.assertNotIn("do-not-leak", json.dumps(payload))
 
 
+class LastPriceTests(unittest.TestCase):
+    def test_maps_last_prices_and_new_york_timestamp(self):
+        payload = {"s": "ok", "symbol": ["AAPL", "MSFT"], "last": [230.5, 501], "updated": [1787671800, 1787671801]}
+        rows = app._validate_quote_payload(payload, ["AAPL", "MSFT"])
+        self.assertEqual(rows[0]["last"], 230.5)
+        self.assertEqual(rows[1]["symbol"], "MSFT")
+        self.assertIn("T", rows[0]["updated"])
+
+    def test_rejects_missing_requested_symbol(self):
+        payload = {"s": "ok", "symbol": ["AAPL"], "last": [230.5], "updated": [1787671800]}
+        with self.assertRaises(app.AppError) as caught:
+            app._validate_quote_payload(payload, ["AAPL", "MSFT"])
+        self.assertEqual(caught.exception.status, 422)
+
+
 if __name__ == "__main__":
     unittest.main()

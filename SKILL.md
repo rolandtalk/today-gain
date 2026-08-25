@@ -7,7 +7,9 @@ description: Extract Taiwan brokerage holdings from screenshots and calculate st
 
 ## Railway MarketData.app backend
 
-For US daily-close history, prefer the deployed Railway service backed by `MARKETDATA_TOKEN`. Call `GET /v1/us/daily-closes?symbol=<ticker>&source_market_date=YYYY-MM-DD`. The response supplies the latest completed close strictly before the source market date and the offset-20 baseline. Never put the MarketData.app token in a Sheet formula, URL, log, repository file, or chat output. If the backend is unavailable, use the existing Google Finance workflow and disclose the fallback.
+For a US report run during the primary trading session, use MarketData.app quote `last` as `截圖市價` via `GET /v1/us/last-prices?symbols=AAPL,MSFT`. Use `updated` to verify and disclose the quote timestamp. This is a report snapshot only: never save an intraday `last` as an official daily close. Keep `extended=false` unless the user explicitly requests extended-hours prices.
+
+For US daily-close history, prefer the deployed Railway service backed by `MARKETDATA_TOKEN`. Call `GET /v1/us/daily-closes?symbol=<ticker>&source_market_date=YYYY-MM-DD`. The response supplies the latest completed close strictly before the source market date and the offset-20 baseline. Thus, during trading hours, current value and gain calculations use quote `last`, while `昨日收盤價` and the 20-day baseline remain completed daily candles. After the session, use the official daily candle once it is available. Never put the MarketData.app token in a Sheet formula, URL, log, repository file, or chat output. If the backend is unavailable, use the existing Google Finance workflow and disclose the fallback.
 
 ## Choose the mode
 
