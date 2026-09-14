@@ -200,6 +200,8 @@ Create and author the spreadsheet directly with connected Google Drive/Sheets to
 8. For an older same-day report that does not have the template’s row-52 total topology, update its existing bounded report area safely instead of forcing a template conversion.
 9. Read the populated range back once for verification. Re-read metadata only after a structural edit or a cached-target failure.
 
+Maintain a `備註` tab in every delivered report for implementation provenance. Before creating it, inspect spreadsheet metadata so a same-day rerun updates the existing tab instead of adding a duplicate. Keep the report tab unchanged and record these items as clickable links: the `rolandtalk/today-gain` GitHub repository, the branch used to generate the report, the exact implementation commit, and a link back to the report tab. Include a short plain-language description of the relevant report behavior. Freeze the header row and verify the stored hyperlinks with one bounded readback.
+
 Highlight the five largest numeric holding cells separately in each of these columns with an orange background:
 
 `目前市值,庫存損益,庫存報酬率,本日盈虧,本日報酬率,20日盈虧,20日報酬率`
