@@ -39,6 +39,28 @@ def load_calculated(path: Path) -> list[dict]:
     return converted
 
 
+def sortable_header_filter(sheet_id: int, holding_count: int) -> dict:
+    """Add native sort/filter buttons while excluding blank slots and totals.
+
+    Google Sheets exposes header sort controls through one contiguous basic
+    filter. Covering A:O makes the requested metric columns H:J and L:O
+    sortable without allowing the fixed total row to move into the holdings.
+    """
+    return {
+        "setBasicFilter": {
+            "filter": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 0,
+                    "endRowIndex": 1 + holding_count,
+                    "startColumnIndex": 0,
+                    "endColumnIndex": 15,
+                }
+            }
+        }
+    }
+
+
 def build_batch(rows: list[dict], target: dict) -> list[dict]:
     sheet_id = int(target["sheet_id"])
     values = [[row[column] for column in SHEET_COLUMNS] for row in rows]
@@ -84,6 +106,7 @@ def build_batch(rows: list[dict], target: dict) -> list[dict]:
                     "fields": "hiddenByUser",
                 }
             },
+            sortable_header_filter(sheet_id, len(values)),
         ]
     return [
         {
@@ -98,7 +121,8 @@ def build_batch(rows: list[dict], target: dict) -> list[dict]:
                 "rows": [{"values": [cell(value) for value in row]} for row in values],
                 "fields": "userEnteredValue",
             }
-        }
+        },
+        sortable_header_filter(sheet_id, len(values)),
     ]
 
 
