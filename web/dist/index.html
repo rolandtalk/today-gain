@@ -77,7 +77,7 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>股票</th><th>代號</th><th>股數</th><th>市價</th><th>市值</th><th>成本</th><th>未實現損益</th><th>報酬率</th><th>本日盈虧</th><th>20日盈虧</th></tr></thead>
+          <thead><tr><th>股票</th><th>代號</th><th>股數</th><th data-sort-col="marketValue" aria-sort="none"><button class="sort-button" type="button" data-sort="marketValue">市值 <span>↕</span></button></th><th data-sort-col="todayGain" aria-sort="none"><button class="sort-button" type="button" data-sort="todayGain">今日盈虧 <span>↕</span></button></th><th data-sort-col="todayReturnPct" aria-sort="none"><button class="sort-button" type="button" data-sort="todayReturnPct">今日漲幅% <span>↕</span></button></th><th>市價</th><th>成本</th><th>未實現損益</th><th>報酬率</th><th>20日盈虧</th></tr></thead>
           <tbody id="resultBody"></tbody>
         </table>
       </div>
@@ -123,6 +123,6 @@
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="app.js?v=22"></script>
+  <script src="app.js?v=23"></script>
 </body>
 </html>
