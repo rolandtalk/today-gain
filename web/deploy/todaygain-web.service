@@ -1,0 +1,15 @@
+[Unit]
+Description=今天賺多少 portfolio dashboard
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/todaygain
+Environment=TODAYGAIN_PUBLIC_DIR=%h/todaygain/public
+Environment=TODAYGAIN_DB=%h/todaygain/data/todaygain.sqlite3
+ExecStart=/usr/bin/python3 %h/todaygain/server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07120f">
+  <title>今天賺多少｜台股投資組合儀表板</title>
+  <meta name="description" content="上傳證券庫存損益截圖，查看持股結果、10 月 17 日後市值與成本曲線，以及持股配置。">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=1">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=1">
+  <link rel="manifest" href="site.webmanifest?v=2">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <link rel="stylesheet" href="styles.css?v=9">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="今天賺多少首頁">
+      <span class="brand-mark">TG</span>
+      <span><strong>今天賺多少</strong><small>台股投資組合</small></span>
+    </a>
+    <div class="topbar-actions">
+      <div class="asof"><span></span>最新紀錄 <strong id="asOf">2026-12-28</strong></div>
+      <button id="appRemarkBtn" class="remark-button app-remark-button" type="button" aria-expanded="false" aria-controls="appRemarkPanel">備註</button>
+    </div>
+    <aside id="appRemarkPanel" class="app-remark-panel" hidden>
+      <strong>應用程式資訊</strong>
+      <dl>
+        <div><dt>公開網域</dt><dd><a href="https://todaygain.usdollar.win">todaygain.usdollar.win</a></dd></div>
+        <div><dt>主機</dt><dd>ropitwo</dd></div>
+        <div><dt>GitHub Repo</dt><dd>Not connected</dd></div>
+        <div><dt>資料來源</dt><dd>訪客上傳的證券庫存截圖、SQLite 原圖資料庫、台股市值與成本歷史紀錄</dd></div>
+        <div><dt>Codex Chat ID</dt><dd><code>01a03886-5c1c-71f1-befb-0f7e85533d7b</code></dd></div>
+      </dl>
+    </aside>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">PORTFOLIO SNAPSHOT</p>
+        <h1>一張截圖，<br><em>看懂今天的持股。</em></h1>
+        <p class="lede">上傳證券庫存損益截圖，核對辨識結果後，即時產生持股明細、台股市值／成本歷史，以及配置圓餅圖。</p>
+        <div class="upload-actions">
+          <label class="upload-button" for="fileInput">選擇截圖</label>
+          <button id="uploadRemarkBtn" class="remark-button" type="button" aria-expanded="false" aria-controls="uploadRemarkPanel">備註</button>
+          <input id="fileInput" type="file" accept="image/*" hidden>
+        </div>
+        <p class="privacy">圖片會加密傳送並保存於本站資料庫；OCR 在你的瀏覽器內執行。</p>
+        <div id="uploadRemarkPanel" class="remark-panel upload-remark" hidden>
+          <strong>圖片與辨識備註</strong>
+          <p>本網站為公開服務。選取圖片後，原圖會保存於本站資料庫；OCR 在訪客的瀏覽器內執行，辨識結果不會套用其他訪客或先前圖片的持股。請在使用結果前核對股票代號、股數、市價及成本價，並避免上傳不希望保存的個人資料。</p>
+        </div>
+      </div>
+      <div class="upload-card" id="dropZone">
+        <div id="uploadIdle" class="upload-idle">
+          <span class="upload-icon">＋</span>
+          <strong>拖放或點選證券截圖</strong>
+          <small>支援 JPG、PNG</small>
+        </div>
+        <img id="preview" alt="上傳的證券庫存截圖預覽">
+        <div id="scanLine" class="scan-line"></div>
+        <div id="ocrStatus" class="ocr-status" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="投資組合摘要">
+      <article><span>台股市值</span><strong id="metricMarket">NT$0</strong><small id="metricHoldings">尚未上傳</small></article>
+      <article><span>台股成本</span><strong id="metricCost">NT$0</strong><small>依券商畫面成本欄</small></article>
+      <article><span>未實現損益</span><strong id="metricGain">NT$0</strong><small id="metricReturn">0.00%</small></article>
+      <article><span>本日盈虧</span><strong id="metricToday">NT$0</strong><small>相對昨日收盤</small></article>
+    </section>
+
+    <section class="panel result-panel">
+      <div class="section-head">
+        <div><p class="eyebrow">RESULT TABLE</p><h2>持股結果</h2></div>
+        <div class="head-tools"><span id="rowStatus">最新 17 筆</span><button id="editBtn" type="button">編輯資料</button></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>股票</th><th>代號</th><th>股數</th><th>市價</th><th>市值</th><th>成本</th><th>未實現損益</th><th>報酬率</th><th>本日盈虧</th><th>20日盈虧</th></tr></thead>
+          <tbody id="resultBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="dashboard-grid">
+      <article class="panel chart-panel">
+        <div class="section-head">
+          <div><p class="eyebrow">HISTORY AFTER 2026-10-17</p><h2>台股市值與成本</h2></div>
+          <span class="unit">新台幣</span>
+        </div>
+        <div class="chart-toolbar"><div class="legend"><span class="market-dot">台股市值</span><span class="cost-dot">台股成本</span></div><div class="range-controls" aria-label="圖表日期範圍"><button type="button" data-range="all" class="active">全部</button><button type="button" data-range="60">2月</button><button type="button" data-range="30">1月</button></div></div>
+        <div id="chartTip" class="chart-readout" aria-live="polite">點選或滑過圖表，查看指定日期的數值</div>
+        <div class="canvas-wrap"><canvas id="historyChart" role="img" aria-label="2026 年 10 月 17 日後台股市值與成本曲線"></canvas></div>
+      </article>
+      <article class="panel pie-panel">
+        <div class="section-head">
+          <div><p class="eyebrow">PORTFOLIO MIX</p><h2>主要持股配置</h2></div>
+          <div class="pie-tools"><span class="unit">&gt; 7%</span><button id="remarkBtn" class="remark-button" type="button" aria-expanded="false" aria-controls="remarkPanel">備註</button></div>
+        </div>
+        <div class="mix-controls" aria-label="配置計算方式"><button type="button" data-mix="market" class="active">市值</button><button type="button" data-mix="gain">未實現損益</button></div>
+        <div class="pie-layout">
+          <div class="donut-wrap"><canvas id="pieChart" role="img" aria-label="主要持股市值配置圓餅圖"></canvas><div class="donut-label"><strong id="pieTotal">4.14M</strong><span>總市值</span></div></div>
+          <div id="pieLegend" class="pie-legend"></div>
+        </div>
+        <div id="remarkPanel" class="remark-panel" hidden>
+          <strong>持股配置備註</strong>
+          <p>「市值」以目前市值計算；「未實現損益」以正數未實現獲利合計計算，虧損部位不納入圓餅圖。兩種模式都將占比超過 7% 的股票獨立顯示，其餘合併為「其他」。比例四捨五入至小數點後一位。</p>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer><span>今天賺多少</span><span>資料僅供個人追蹤，不構成投資建議。</span></footer>
+
+  <dialog id="editDialog">
+    <form method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">VERIFY OCR</p><h2>核對辨識結果</h2></div><button value="cancel" aria-label="關閉">×</button></div>
+      <p>OCR 可能把小數點或數字看錯。可直接修改表格，再按「套用並重算」。</p>
+      <div class="edit-table-wrap"><table><thead><tr><th>股票</th><th>代號</th><th>股數</th><th>市價</th><th>成本價</th></tr></thead><tbody id="editBody"></tbody></table></div>
+      <div class="dialog-actions"><button value="cancel" class="ghost-button">取消</button><button id="applyBtn" value="default" class="upload-button">套用並重算</button></div>
+    </form>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="app.js?v=19"></script>
+</body>
+</html>
