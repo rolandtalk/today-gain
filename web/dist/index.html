@@ -10,28 +10,17 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=1">
   <link rel="manifest" href="site.webmanifest?v=2">
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
-  <link rel="stylesheet" href="styles.css?v=9">
+  <link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#top" aria-label="今天賺多少首頁">
+    <button id="hiddenPageTrigger" class="brand brand-button" type="button" aria-label="雙點開啟備註與歷史曲線">
       <span class="brand-mark">TG</span>
       <span><strong>今天賺多少</strong><small>台股投資組合</small></span>
-    </a>
+    </button>
     <div class="topbar-actions">
       <div class="asof"><span></span>最新紀錄 <strong id="asOf">2026-12-28</strong></div>
-      <button id="appRemarkBtn" class="remark-button app-remark-button" type="button" aria-expanded="false" aria-controls="appRemarkPanel">備註</button>
     </div>
-    <aside id="appRemarkPanel" class="app-remark-panel" hidden>
-      <strong>應用程式資訊</strong>
-      <dl>
-        <div><dt>公開網域</dt><dd><a href="https://todaygain.usdollar.win">todaygain.usdollar.win</a></dd></div>
-        <div><dt>主機</dt><dd>ropitwo</dd></div>
-        <div><dt>GitHub Repo</dt><dd><a href="https://github.com/rolandtalk/today-gain">rolandtalk/today-gain</a></dd></div>
-        <div><dt>資料來源</dt><dd>訪客上傳的證券庫存截圖、SQLite 原圖資料庫、台股市值與成本歷史紀錄</dd></div>
-        <div><dt>Codex Chat ID</dt><dd><code>01a03886-5c1c-71f1-befb-0f7e85533d7b</code></dd></div>
-      </dl>
-    </aside>
   </header>
 
   <main id="top">
@@ -83,16 +72,7 @@
       </div>
     </section>
 
-    <section class="dashboard-grid">
-      <article class="panel chart-panel">
-        <div class="section-head">
-          <div><p class="eyebrow">HISTORY AFTER 2026-10-17</p><h2>台股市值與成本</h2></div>
-          <span class="unit">新台幣</span>
-        </div>
-        <div class="chart-toolbar"><div class="legend"><span class="market-dot">台股市值</span><span class="cost-dot">台股成本</span></div><div class="range-controls" aria-label="圖表日期範圍"><button type="button" data-range="all" class="active">全部</button><button type="button" data-range="60">2月</button><button type="button" data-range="30">1月</button></div></div>
-        <div id="chartTip" class="chart-readout" aria-live="polite">點選或滑過圖表，查看指定日期的數值</div>
-        <div class="canvas-wrap"><canvas id="historyChart" role="img" aria-label="2026 年 10 月 17 日後台股市值與成本曲線"></canvas></div>
-      </article>
+    <section class="dashboard-grid dashboard-grid-single">
       <article class="panel pie-panel">
         <div class="section-head">
           <div><p class="eyebrow">PORTFOLIO MIX</p><h2>主要持股配置</h2></div>
@@ -113,6 +93,31 @@
 
   <footer><span>今天賺多少</span><span>資料僅供個人追蹤，不構成投資建議。</span></footer>
 
+  <dialog id="hiddenPage" class="hidden-page">
+    <div class="hidden-page-shell">
+      <div class="hidden-page-head"><div><p class="eyebrow">PRIVATE INFO</p><h2>備註與歷史曲線</h2></div><button id="hiddenPageClose" type="button" aria-label="關閉隱藏頁">×</button></div>
+      <section class="hidden-remark">
+        <strong>應用程式資訊</strong>
+        <dl>
+          <div><dt>公開網域</dt><dd><a href="https://todaygain.usdollar.win">todaygain.usdollar.win</a></dd></div>
+          <div><dt>主機</dt><dd>ropitwo</dd></div>
+          <div><dt>GitHub Repo</dt><dd><a href="https://github.com/rolandtalk/today-gain">rolandtalk/today-gain</a></dd></div>
+          <div><dt>資料來源</dt><dd>訪客上傳的證券庫存截圖、SQLite 原圖資料庫、台股市值與成本歷史紀錄</dd></div>
+          <div><dt>Codex Chat ID</dt><dd><code>01a03886-5c1c-71f1-befb-0f7e85533d7b</code></dd></div>
+        </dl>
+      </section>
+      <article class="panel chart-panel hidden-chart-panel">
+        <div class="section-head">
+          <div><p class="eyebrow">HISTORY AFTER 2026-10-17</p><h2>台股市值與成本</h2></div>
+          <span class="unit">新台幣</span>
+        </div>
+        <div class="chart-toolbar"><div class="legend"><span class="market-dot">台股市值</span><span class="cost-dot">台股成本</span></div><div class="range-controls" aria-label="圖表日期範圍"><button type="button" data-range="all" class="active">全部</button><button type="button" data-range="60">2月</button><button type="button" data-range="30">1月</button></div></div>
+        <div id="chartTip" class="chart-readout" aria-live="polite">點選或滑過圖表，查看指定日期的數值</div>
+        <div class="canvas-wrap"><canvas id="historyChart" role="img" aria-label="2026 年 10 月 17 日後台股市值與成本曲線"></canvas></div>
+      </article>
+    </div>
+  </dialog>
+
   <dialog id="editDialog">
     <form method="dialog">
       <div class="dialog-head"><div><p class="eyebrow">VERIFY OCR</p><h2>核對辨識結果</h2></div><button value="cancel" aria-label="關閉">×</button></div>
@@ -123,6 +128,6 @@
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

@@ -41,7 +41,11 @@ function openEditor(){
 $('#editBtn').onclick=openEditor;$('#applyBtn').onclick=e=>{e.preventDefault();rows=[...$('#editBody').rows].map(tr=>{const o={};tr.querySelectorAll('input').forEach(x=>o[x.dataset.k]=['name','ticker'].includes(x.dataset.k)?x.value:Number(x.value));o.cost=Math.round(o.shares*o.costPrice);o.marketValue=Math.round(o.shares*o.price);o.gain=o.marketValue-o.cost;o.returnPct=o.cost?o.gain/o.cost*100:0;o.todayGain=0;o.gain20d=0;return o}).filter(r=>r.ticker&&r.shares);$('#editDialog').close();render()};
 $('#remarkBtn').onclick=()=>{const panel=$('#remarkPanel'),button=$('#remarkBtn'),open=panel.hidden;panel.hidden=!open;button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起':'備註'};
 $('#uploadRemarkBtn').onclick=()=>{const panel=$('#uploadRemarkPanel'),button=$('#uploadRemarkBtn'),open=panel.hidden;panel.hidden=!open;button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起':'備註'};
-$('#appRemarkBtn').onclick=()=>{const panel=$('#appRemarkPanel'),button=$('#appRemarkBtn'),open=panel.hidden;panel.hidden=!open;button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起':'備註'};
+let lastBrandTap=0;
+$('#hiddenPageTrigger').onclick=()=>{const now=Date.now();if(now-lastBrandTap<450){lastBrandTap=0;$('#hiddenPage').showModal();requestAnimationFrame(drawHistory)}else lastBrandTap=now};
+$('#hiddenPageTrigger').ondblclick=e=>{e.preventDefault();lastBrandTap=0;if(!$('#hiddenPage').open)$('#hiddenPage').showModal();requestAnimationFrame(drawHistory)};
+$('#hiddenPageClose').onclick=()=>$('#hiddenPage').close();
+$('#hiddenPage').onclick=e=>{if(e.target===$('#hiddenPage'))$('#hiddenPage').close()};
 document.querySelectorAll('.range-controls button').forEach(button=>button.onclick=()=>{historyRange=button.dataset.range;selectedHistoryIndex=null;document.querySelectorAll('.range-controls button').forEach(b=>b.classList.toggle('active',b===button));$('#chartTip').textContent='點選或滑過圖表，查看指定日期的數值';drawHistory()});
 document.querySelectorAll('.mix-controls button').forEach(button=>button.onclick=()=>{pieMode=button.dataset.mix;document.querySelectorAll('.mix-controls button').forEach(b=>b.classList.toggle('active',b===button));drawPie(rows)});
 document.querySelectorAll('.sort-button').forEach(button=>button.onclick=()=>{const key=button.dataset.sort;sortState=sortState.key===key?{key,direction:sortState.direction==='desc'?'asc':'desc'}:{key,direction:'desc'};render()});
