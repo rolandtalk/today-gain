@@ -6,11 +6,12 @@ import sqlite3
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent
 PUBLIC_DIR = Path(os.environ.get("TODAYGAIN_PUBLIC_DIR", ROOT / "public"))
 DB_PATH = Path(os.environ.get("TODAYGAIN_DB", ROOT / "data" / "todaygain.sqlite3"))
+MARKET_DB_PATH = Path(os.environ.get("TODAYGAIN_MARKET_DB", ROOT / "data" / "market.sqlite3"))
 MAX_UPLOAD = 20 * 1024 * 1024
 
 
@@ -72,10 +73,34 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_json(201, {"id": upload_id, "created_at": created_at, "sha256": digest})
 
     def do_GET(self):
-        if self.path == "/api/health":
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/health":
             with connect() as db:
                 count = db.execute("SELECT COUNT(*) FROM uploaded_images").fetchone()[0]
             return self.send_json(200, {"ok": True, "stored_images": count})
+        if parsed.path == "/api/prices":
+            query = parse_qs(parsed.query)
+            tickers = [t for t in query.get("tickers", [""])[0].split(",") if t.isdigit() and len(t) == 4][:100]
+            as_of = query.get("as_of", [datetime.now(timezone.utc).date().isoformat()])[0]
+            if not tickers or not MARKET_DB_PATH.exists():
+                return self.send_json(200, {"as_of": as_of, "prices": {}})
+            placeholders = ",".join("?" for _ in tickers)
+            market = sqlite3.connect(MARKET_DB_PATH)
+            rows = market.execute(
+                f"SELECT ticker, trade_date, close FROM prices WHERE ticker IN ({placeholders}) AND trade_date < ? ORDER BY ticker, trade_date DESC",
+                (*tickers, as_of),
+            ).fetchall()
+            market.close()
+            grouped = {}
+            for ticker, trade_date, close in rows:
+                grouped.setdefault(ticker, []).append((trade_date, close))
+            payload = {}
+            for ticker, values in grouped.items():
+                if values:
+                    payload[ticker] = {"prior_date": values[0][0], "prior_close": values[0][1]}
+                if len(values) > 20:
+                    payload[ticker].update({"baseline_date": values[20][0], "baseline_close": values[20][1]})
+            return self.send_json(200, {"as_of": as_of, "prices": payload})
         return super().do_GET()
 
 
