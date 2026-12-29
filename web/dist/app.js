@@ -1,9 +1,38 @@
 const knownNames={'1519':'華城','1802':'台玻','2049':'上銀','2308':'台達電','2317':'鴻海','2330':'台積電','2379':'瑞昱','2395':'研華','2454':'聯發科','2882':'國泰金','3008':'大立光','3131':'弘塑','3443':'創意','6139':'亞翔','6190':'萬泰科','6290':'良維','6446':'藥華藥','8054':'安國'};
 
-const history=[{"date":"2026-10-19","marketValue":1729127,"cost":1556765},{"date":"2026-10-27","marketValue":1815340,"cost":1666301},{"date":"2026-10-30","marketValue":1943981,"cost":1827116},{"date":"2026-11-02","marketValue":1909259,"cost":1827116},{"date":"2026-11-03","marketValue":2008707,"cost":2018919},{"date":"2026-11-04","marketValue":2164267,"cost":2166711},{"date":"2026-11-05","marketValue":2077756,"cost":2194209},{"date":"2026-11-09","marketValue":3753460,"cost":3637974},{"date":"2026-11-20","marketValue":2960624,"cost":3332912},{"date":"2026-11-23","marketValue":3091946,"cost":3490720},{"date":"2026-11-26","marketValue":3484662,"cost":3585555},{"date":"2026-11-27","marketValue":3501703,"cost":3597281},{"date":"2026-12-07","marketValue":3624769,"cost":3672183},{"date":"2026-12-22","marketValue":4396265,"cost":4054570},{"date":"2026-12-23","marketValue":4162513,"cost":4065945},{"date":"2026-12-28","marketValue":4139088,"cost":4065945},{"date":"2026-12-29","marketValue":4347626,"cost":4123582}];
+const baseHistory=[{"date":"2026-10-19","marketValue":1729127,"cost":1556765},{"date":"2026-10-27","marketValue":1815340,"cost":1666301},{"date":"2026-10-30","marketValue":1943981,"cost":1827116},{"date":"2026-11-02","marketValue":1909259,"cost":1827116},{"date":"2026-11-03","marketValue":2008707,"cost":2018919},{"date":"2026-11-04","marketValue":2164267,"cost":2166711},{"date":"2026-11-05","marketValue":2077756,"cost":2194209},{"date":"2026-11-09","marketValue":3753460,"cost":3637974},{"date":"2026-11-20","marketValue":2960624,"cost":3332912},{"date":"2026-11-23","marketValue":3091946,"cost":3490720},{"date":"2026-11-26","marketValue":3484662,"cost":3585555},{"date":"2026-11-27","marketValue":3501703,"cost":3597281},{"date":"2026-12-07","marketValue":3624769,"cost":3672183},{"date":"2026-12-22","marketValue":4396265,"cost":4054570},{"date":"2026-12-23","marketValue":4162513,"cost":4065945},{"date":"2026-12-28","marketValue":4139088,"cost":4065945},{"date":"2026-12-29","marketValue":4347626,"cost":4123582}];
 const lastResultKey='todaygain:last-result:v1';
+const historyKey='todaygain:history:v1';
 const todayTaipei=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
 let priceMeta={asOf:null,priorDate:null,savedAt:null};
+function loadSavedHistory(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');
+    if(!Array.isArray(saved))return [];
+    return saved.filter(d=>d&&/^\d{4}-\d{2}-\d{2}$/.test(d.date)&&Number(d.marketValue)>0&&Number(d.cost)>0).map(d=>({date:d.date,marketValue:Math.round(Number(d.marketValue)),cost:Math.round(Number(d.cost))}));
+  }catch{return []}
+}
+let savedHistory=loadSavedHistory();
+function recordHistoryPoint(date,marketValue,cost){
+  if(!date||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!(marketValue>0)||!(cost>0))return;
+  const point={date,marketValue:Math.round(marketValue),cost:Math.round(cost)};
+  const byDate=new Map(savedHistory.map(d=>[d.date,d]));
+  byDate.set(date,point);
+  savedHistory=[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date));
+  try{localStorage.setItem(historyKey,JSON.stringify(savedHistory))}catch{}
+}
+function combinedHistory(){
+  const byDate=new Map(baseHistory.map(d=>[d.date,d]));
+  for(const d of savedHistory)byDate.set(d.date,d);
+  if(rows.length){
+    const totals=rows.reduce((a,r)=>({market:a.market+r.marketValue,cost:a.cost+r.cost}),{market:0,cost:0});
+    const date=savedResultDate()||todayTaipei();
+    if(totals.market>0&&totals.cost>0&&/^\d{4}-\d{2}-\d{2}$/.test(date)){
+      byDate.set(date,{date,marketValue:Math.round(totals.market),cost:Math.round(totals.cost)});
+    }
+  }
+  return [...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date));
+}
 function loadLastResult(){
   try{
     const saved=JSON.parse(localStorage.getItem(lastResultKey)||'null');
@@ -15,6 +44,8 @@ function loadLastResult(){
 function saveLastResult(){
   if(!rows.length)return;
   priceMeta.savedAt=new Date().toISOString();
+  const totals=rows.reduce((a,r)=>({market:a.market+r.marketValue,cost:a.cost+r.cost}),{market:0,cost:0});
+  recordHistoryPoint(savedResultDate()||todayTaipei(),totals.market,totals.cost);
   try{localStorage.setItem(lastResultKey,JSON.stringify({savedAt:priceMeta.savedAt,asOf:priceMeta.asOf,priorDate:priceMeta.priorDate,rows}))}catch{}
 }
 function savedResultDate(){
@@ -46,13 +77,14 @@ function render(){
 
 function setupCanvas(canvas){const dpr=devicePixelRatio||1,rect=canvas.getBoundingClientRect();canvas.width=rect.width*dpr;canvas.height=rect.height*dpr;const c=canvas.getContext('2d');c.scale(dpr,dpr);return {c,w:rect.width,h:rect.height}}
 let historyRange='all',selectedHistoryIndex=null;
-function visibleHistory(){if(historyRange==='all')return history;const end=new Date(`${history.at(-1).date}T00:00:00`),start=new Date(end);start.setDate(start.getDate()-Number(historyRange));return history.filter(d=>new Date(`${d.date}T00:00:00`)>=start)}
+function visibleHistory(){const full=combinedHistory();if(historyRange==='all')return full;const end=new Date(`${full.at(-1).date}T00:00:00`),start=new Date(end);start.setDate(start.getDate()-Number(historyRange));return full.filter(d=>new Date(`${d.date}T00:00:00`)>=start)}
 function drawHistory(){
-  const series=visibleHistory(),canvas=$('#historyChart'),{c,w,h}=setupCanvas(canvas),pad={l:60,r:18,t:18,b:42},all=series.flatMap(d=>[d.marketValue,d.cost]),min=Math.min(...all)*.9,max=Math.max(...all)*1.06,x=i=>pad.l+(w-pad.l-pad.r)*i/Math.max(1,series.length-1),y=v=>pad.t+(h-pad.t-pad.b)*(max-v)/(max-min);
+  const series=visibleHistory(),canvas=$('#historyChart'),{c,w,h}=setupCanvas(canvas);if(!w||!h||!series.length)return;const pad={l:60,r:18,t:18,b:42},all=series.flatMap(d=>[d.marketValue,d.cost]),min=Math.min(...all)*.9,max=Math.max(...all)*1.06,x=i=>pad.l+(w-pad.l-pad.r)*i/Math.max(1,series.length-1),y=v=>pad.t+(h-pad.t-pad.b)*(max-v)/(max-min);
   c.clearRect(0,0,w,h);c.font='12px -apple-system';c.textAlign='right';c.textBaseline='middle';c.strokeStyle='rgba(145,165,156,.22)';c.fillStyle='#91a59c';
   for(let i=0;i<5;i++){const v=min+(max-min)*i/4,yy=y(v);c.beginPath();c.moveTo(pad.l,yy);c.lineTo(w-pad.r,yy);c.stroke();c.fillText(`NT$${(v/1e6).toFixed(1)}M`,pad.l-8,yy)}
   c.textAlign='center';[0,Math.floor((series.length-1)/2),series.length-1].forEach(i=>c.fillText(series[i].date.slice(5),x(i),h-16));
-  [["marketValue",'#35c9ad'],['cost','#ff835f']].forEach(([key,color])=>{c.strokeStyle=color;c.lineWidth=3;c.lineJoin='round';c.beginPath();series.forEach((d,i)=>i?c.lineTo(x(i),y(d[key])):c.moveTo(x(i),y(d[key])));c.stroke();series.forEach((d,i)=>{c.fillStyle=color;c.beginPath();c.arc(x(i),y(d[key]),3.2,0,Math.PI*2);c.fill()});const last=series.at(-1);c.fillStyle=color;c.font='600 11px -apple-system';c.textAlign='right';c.textBaseline='bottom';c.fillText(`NT$${fmt(last[key])}`,w-pad.r,y(last[key])+(key==='marketValue'?-9:16))});
+  const last=series.at(-1),topKey=last.marketValue>=last.cost?'marketValue':'cost';
+  [["marketValue",'#35c9ad'],['cost','#ff835f']].forEach(([key,color])=>{c.strokeStyle=color;c.lineWidth=3;c.lineJoin='round';c.beginPath();series.forEach((d,i)=>i?c.lineTo(x(i),y(d[key])):c.moveTo(x(i),y(d[key])));c.stroke();series.forEach((d,i)=>{c.fillStyle=color;c.beginPath();c.arc(x(i),y(d[key]),3.2,0,Math.PI*2);c.fill()});c.fillStyle=color;c.font='600 11px -apple-system';c.textAlign='right';c.textBaseline='bottom';c.fillText(`NT$${fmt(last[key])}`,w-pad.r,y(last[key])+(key===topKey?-9:16))});
   if(selectedHistoryIndex!==null&&selectedHistoryIndex<series.length){const i=selectedHistoryIndex,d=series[i];c.strokeStyle='rgba(238,248,243,.55)';c.lineWidth=1;c.setLineDash([4,4]);c.beginPath();c.moveTo(x(i),pad.t);c.lineTo(x(i),h-pad.b);c.stroke();c.setLineDash([]);[['marketValue','#35c9ad'],['cost','#ff835f']].forEach(([key,color])=>{c.fillStyle='#07120f';c.strokeStyle=color;c.lineWidth=3;c.beginPath();c.arc(x(i),y(d[key]),6,0,Math.PI*2);c.fill();c.stroke()})}
   const select=e=>{const r=canvas.getBoundingClientRect(),mx=e.clientX-r.left;selectedHistoryIndex=Math.max(0,Math.min(series.length-1,Math.round((mx-pad.l)/(w-pad.l-pad.r)*(series.length-1))));const d=series[selectedHistoryIndex],gain=d.marketValue-d.cost;drawHistory();$('#chartTip').innerHTML=`<strong>${d.date}</strong><span>市值 NT$${fmt(d.marketValue)}</span><span>成本 NT$${fmt(d.cost)}</span><span class="${gain>=0?'positive':'negative'}">差額 ${money(gain)}</span>`};canvas.onpointermove=e=>{if(e.pointerType==='mouse'||e.buttons)select(e)};canvas.onpointerdown=e=>{canvas.setPointerCapture?.(e.pointerId);select(e)};canvas.onpointerleave=e=>{if(e.pointerType==='mouse'){selectedHistoryIndex=null;$('#chartTip').textContent='點選或滑過圖表，查看指定日期的數值';drawHistory()}};
 }
