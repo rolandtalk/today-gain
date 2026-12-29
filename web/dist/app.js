@@ -3,6 +3,7 @@ const knownNames={'1519':'華城','1802':'台玻','2049':'上銀','2308':'台達
 const baseHistory=[{"date":"2026-10-19","marketValue":1729127,"cost":1556765},{"date":"2026-10-27","marketValue":1815340,"cost":1666301},{"date":"2026-10-30","marketValue":1943981,"cost":1827116},{"date":"2026-11-02","marketValue":1909259,"cost":1827116},{"date":"2026-11-03","marketValue":2008707,"cost":2018919},{"date":"2026-11-04","marketValue":2164267,"cost":2166711},{"date":"2026-11-05","marketValue":2077756,"cost":2194209},{"date":"2026-11-09","marketValue":3753460,"cost":3637974},{"date":"2026-11-20","marketValue":2960624,"cost":3332912},{"date":"2026-11-23","marketValue":3091946,"cost":3490720},{"date":"2026-11-26","marketValue":3484662,"cost":3585555},{"date":"2026-11-27","marketValue":3501703,"cost":3597281},{"date":"2026-12-07","marketValue":3624769,"cost":3672183},{"date":"2026-12-22","marketValue":4396265,"cost":4054570},{"date":"2026-12-23","marketValue":4162513,"cost":4065945},{"date":"2026-12-28","marketValue":4139088,"cost":4065945},{"date":"2026-12-29","marketValue":4347626,"cost":4123582}];
 const lastResultKey='todaygain:last-result:v1';
 const historyKey='todaygain:history:v1';
+const hiddenPageKey='todaygain:hidden-page:open';
 const todayTaipei=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
 let priceMeta={asOf:null,priorDate:null,savedAt:null};
 function loadSavedHistory(){
@@ -126,10 +127,60 @@ $('#refreshPricesBtn').onclick=()=>refreshMarketPrices();
 $('#remarkBtn').onclick=()=>{const panel=$('#remarkPanel'),button=$('#remarkBtn'),open=panel.hidden;panel.hidden=!open;button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起':'提醒: 系統所採資訊或有時差'};
 $('#uploadRemarkBtn').onclick=()=>{const panel=$('#uploadRemarkPanel'),button=$('#uploadRemarkBtn'),open=panel.hidden;panel.hidden=!open;button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起':'提醒: 系統所採資訊或有時差'};
 let lastBrandTap=0;
-$('#hiddenPageTrigger').onclick=()=>{const now=Date.now();if(now-lastBrandTap<450){lastBrandTap=0;$('#hiddenPage').showModal();requestAnimationFrame(drawHistory)}else lastBrandTap=now};
-$('#hiddenPageTrigger').ondblclick=e=>{e.preventDefault();lastBrandTap=0;if(!$('#hiddenPage').open)$('#hiddenPage').showModal();requestAnimationFrame(drawHistory)};
-$('#hiddenPageClose').onclick=()=>$('#hiddenPage').close();
-$('#hiddenPage').onclick=e=>{if(e.target===$('#hiddenPage'))$('#hiddenPage').close()};
+const hiddenDialog=$('#hiddenPage');
+function setHiddenPageOpen(open){
+  try{if(open)sessionStorage.setItem(hiddenPageKey,'1');else sessionStorage.removeItem(hiddenPageKey)}catch{}
+}
+function isHiddenPagePersisted(){
+  try{return sessionStorage.getItem(hiddenPageKey)==='1'}catch{return false}
+}
+function openHiddenPage(){
+  setHiddenPageOpen(true);
+  if(!hiddenDialog.open)hiddenDialog.showModal();
+  requestAnimationFrame(drawHistory);
+}
+$('#hiddenPageTrigger').onclick=()=>{const now=Date.now();if(now-lastBrandTap<450){lastBrandTap=0;openHiddenPage()}else lastBrandTap=now};
+$('#hiddenPageTrigger').ondblclick=e=>{e.preventDefault();lastBrandTap=0;openHiddenPage()};
+$('#hiddenPageClose').onclick=()=>hiddenDialog.close();
+hiddenDialog.onclick=e=>{if(e.target===hiddenDialog)hiddenDialog.close()};
+hiddenDialog.addEventListener('close',()=>setHiddenPageOpen(false));
+let hiddenPullStartY=null,hiddenPullDelta=0,hiddenRefreshing=false;
+const hiddenPullNote=$('#hiddenPullNote');
+function setHiddenPullNote(text,show){
+  if(!hiddenPullNote)return;
+  hiddenPullNote.textContent=text;
+  hiddenPullNote.hidden=!show;
+}
+hiddenDialog.addEventListener('touchstart',e=>{
+  if(hiddenRefreshing||e.touches.length!==1||e.target.closest('canvas')||hiddenDialog.scrollTop>0){hiddenPullStartY=null;return}
+  hiddenPullStartY=e.touches[0].clientY;hiddenPullDelta=0;
+},{passive:true});
+hiddenDialog.addEventListener('touchmove',e=>{
+  if(hiddenPullStartY===null||e.touches.length!==1)return;
+  if(hiddenDialog.scrollTop>0){hiddenPullStartY=null;setHiddenPullNote('',false);return}
+  hiddenPullDelta=e.touches[0].clientY-hiddenPullStartY;
+  if(hiddenPullDelta>28)setHiddenPullNote(hiddenPullDelta>72?'放開更新最新市價':'下拉更新最新市價',true);
+},{passive:true});
+hiddenDialog.addEventListener('touchend',async()=>{
+  if(hiddenPullStartY===null)return;
+  const shouldRefresh=hiddenPullDelta>72;
+  hiddenPullStartY=null;hiddenPullDelta=0;
+  if(!shouldRefresh){setHiddenPullNote('',false);return}
+  hiddenRefreshing=true;
+  setHiddenPullNote('正在更新最新市價…',true);
+  try{
+    if(rows.length){
+      await refreshMarketPrices({auto:true});
+      setHiddenPullNote(priceMeta.asOf?`已更新至 ${priceMeta.asOf}`:'已更新最新市價',true);
+    }else{
+      drawHistory();
+      setHiddenPullNote('尚無持股資料可更新',true);
+    }
+  }finally{
+    hiddenRefreshing=false;
+    setTimeout(()=>{if(!hiddenRefreshing)setHiddenPullNote('',false)},1800);
+  }
+},{passive:true});
 document.querySelectorAll('.range-controls button').forEach(button=>button.onclick=()=>{historyRange=button.dataset.range;selectedHistoryIndex=null;document.querySelectorAll('.range-controls button').forEach(b=>b.classList.toggle('active',b===button));$('#chartTip').textContent='點選或滑過圖表，查看指定日期的數值';drawHistory()});
 document.querySelectorAll('.mix-controls button').forEach(button=>button.onclick=()=>{pieMode=button.dataset.mix;document.querySelectorAll('.mix-controls button').forEach(b=>b.classList.toggle('active',b===button));drawPie(rows)});
 document.querySelectorAll('.sort-button').forEach(button=>button.onclick=()=>{const key=button.dataset.sort;sortState=sortState.key===key?{key,direction:sortState.direction==='desc'?'asc':'desc'}:{key,direction:'desc'};render()});
@@ -233,4 +284,6 @@ function parseNumericRows(text,tickers){
 }
 addEventListener('resize',()=>{drawHistory();drawPie(rows)});
 render();
-if(rows.length){const savedDate=savedResultDate();if(!savedDate||savedDate<todayTaipei())refreshMarketPrices({auto:true})}
+const restoreHidden=isHiddenPagePersisted();
+if(restoreHidden)openHiddenPage();
+if(rows.length){const savedDate=savedResultDate();if(restoreHidden||!savedDate||savedDate<todayTaipei())refreshMarketPrices({auto:true})}
