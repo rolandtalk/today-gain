@@ -275,6 +275,37 @@ def realtime_quotes(db: sqlite3.Connection) -> dict[str, dict]:
     return {item["c"]: item for item in payload.get("msgArray", [])}
 
 
+def _first_positive_book_price(raw: str | None) -> float | None:
+    if not raw or raw == "-":
+        return None
+    for part in str(raw).split("_"):
+        try:
+            price = float(part)
+        except (TypeError, ValueError):
+            continue
+        if price > 0:
+            return price
+    return None
+
+
+def extract_mis_price(item: dict) -> float | None:
+    for field in ("z", "pz"):
+        raw = item.get(field)
+        if raw in (None, "", "-"):
+            continue
+        try:
+            price = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if price > 0:
+            return price
+    bid = _first_positive_book_price(item.get("b"))
+    ask = _first_positive_book_price(item.get("a"))
+    if bid is not None and ask is not None:
+        return round((bid + ask) / 2, 4)
+    return bid if bid is not None else ask
+
+
 def capture_intraday(db: sqlite3.Connection, sample_time: str, today: str) -> int:
     if sample_time not in INTRADAY_SLOTS:
         raise ValueError(f"sample time must be one of: {', '.join(sorted(INTRADAY_SLOTS))}")
@@ -282,12 +313,8 @@ def capture_intraday(db: sqlite3.Connection, sample_time: str, today: str) -> in
     captured = now_taipei().isoformat(timespec="seconds")
     written = 0
     for ticker, item in quotes.items():
-        raw = item.get("z")
-        if raw in (None, "", "-"):
-            raw = item.get("pz")
-        try:
-            price = float(raw)
-        except (TypeError, ValueError):
+        price = extract_mis_price(item)
+        if price is None:
             continue
         quote_date = item.get("d") or item.get("^") or today.replace("-", "")
         trade_date = f"{quote_date[:4]}-{quote_date[4:6]}-{quote_date[6:8]}"

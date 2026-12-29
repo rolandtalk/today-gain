@@ -2,8 +2,30 @@ const knownNames={'1519':'華城','1802':'台玻','2049':'上銀','2308':'台達
 
 const history=[{"date":"2026-10-19","marketValue":1729127,"cost":1556765},{"date":"2026-10-27","marketValue":1815340,"cost":1666301},{"date":"2026-10-30","marketValue":1943981,"cost":1827116},{"date":"2026-11-02","marketValue":1909259,"cost":1827116},{"date":"2026-11-03","marketValue":2008707,"cost":2018919},{"date":"2026-11-04","marketValue":2164267,"cost":2166711},{"date":"2026-11-05","marketValue":2077756,"cost":2194209},{"date":"2026-11-09","marketValue":3753460,"cost":3637974},{"date":"2026-11-20","marketValue":2960624,"cost":3332912},{"date":"2026-11-23","marketValue":3091946,"cost":3490720},{"date":"2026-11-26","marketValue":3484662,"cost":3585555},{"date":"2026-11-27","marketValue":3501703,"cost":3597281},{"date":"2026-12-07","marketValue":3624769,"cost":3672183},{"date":"2026-12-22","marketValue":4396265,"cost":4054570},{"date":"2026-12-23","marketValue":4162513,"cost":4065945},{"date":"2026-12-28","marketValue":4139088,"cost":4065945},{"date":"2026-12-29","marketValue":4347626,"cost":4123582}];
 const lastResultKey='todaygain:last-result:v1';
-function loadLastResult(){try{const saved=JSON.parse(localStorage.getItem(lastResultKey)||'null');if(!saved||!Array.isArray(saved.rows))return [];return saved.rows.filter(r=>r&&r.ticker&&Number(r.shares)>0).map(r=>({...r,shares:Number(r.shares)||0,price:Number(r.price)||0,costPrice:Number(r.costPrice)||0,cost:Number(r.cost)||0,marketValue:Number(r.marketValue)||0,gain:Number(r.gain)||0,returnPct:Number(r.returnPct)||0,todayGain:Number(r.todayGain)||0,todayReturnPct:Number(r.todayReturnPct)||0,gain20d:Number(r.gain20d)||0}))}catch{return []}}
-function saveLastResult(){if(!rows.length)return;try{localStorage.setItem(lastResultKey,JSON.stringify({savedAt:new Date().toISOString(),rows}))}catch{}}
+const todayTaipei=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+let priceMeta={asOf:null,priorDate:null,savedAt:null};
+function loadLastResult(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(lastResultKey)||'null');
+    if(!saved||!Array.isArray(saved.rows))return [];
+    priceMeta={asOf:typeof saved.asOf==='string'?saved.asOf:null,priorDate:typeof saved.priorDate==='string'?saved.priorDate:null,savedAt:typeof saved.savedAt==='string'?saved.savedAt:null};
+    return saved.rows.filter(r=>r&&r.ticker&&Number(r.shares)>0).map(r=>({...r,ticker:String(r.ticker).trim().toUpperCase(),shares:Number(r.shares)||0,price:Number(r.price)||0,costPrice:Number(r.costPrice)||0,cost:Number(r.cost)||0,marketValue:Number(r.marketValue)||0,gain:Number(r.gain)||0,returnPct:Number(r.returnPct)||0,todayGain:Number(r.todayGain)||0,todayReturnPct:Number(r.todayReturnPct)||0,gain20d:Number(r.gain20d)||0}));
+  }catch{return []}
+}
+function saveLastResult(){
+  if(!rows.length)return;
+  priceMeta.savedAt=new Date().toISOString();
+  try{localStorage.setItem(lastResultKey,JSON.stringify({savedAt:priceMeta.savedAt,asOf:priceMeta.asOf,priorDate:priceMeta.priorDate,rows}))}catch{}
+}
+function savedResultDate(){
+  if(priceMeta.asOf&&/^\d{4}-\d{2}-\d{2}/.test(priceMeta.asOf))return priceMeta.asOf.slice(0,10);
+  if(priceMeta.savedAt){const d=new Date(priceMeta.savedAt);if(!Number.isNaN(d.getTime()))return d.toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'})}
+  return null;
+}
+function formatQuoteLabel(date,quoteTime){
+  if(date&&quoteTime&&quoteTime.startsWith(`${date}T`)&&quoteTime.length>=16)return `${date} ${quoteTime.slice(11,16)}`;
+  return date||'';
+}
 let rows=loadLastResult();
 let sortState={key:null,direction:'desc'};
 const $=s=>document.querySelector(s), fmt=n=>Math.round(n).toLocaleString('zh-TW'), money=n=>`${n<0?'−':'+'}NT$${fmt(Math.abs(n))}`, esc=s=>String(s).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -13,6 +35,9 @@ function render(){
   $('#metricMarket').textContent=`NT$${fmt(totals.market)}`; $('#metricCost').textContent=`NT$${fmt(totals.cost)}`; $('#metricGain').textContent=rows.length?money(totals.gain):'NT$0'; $('#metricToday').textContent=rows.length?money(totals.today):'NT$0';
   const returnPct=totals.cost?totals.gain/totals.cost*100:0;
   $('#metricGain').className=rows.length?(totals.gain>=0?'positive':'negative'):''; $('#metricToday').className=rows.length?(totals.today>=0?'positive':'negative'):''; $('#metricReturn').textContent=`${rows.length&&returnPct>=0?'+':''}${returnPct.toFixed(2)}%`; $('#metricHoldings').textContent=rows.length?`${rows.length} 檔持股`:'尚未上傳'; $('#rowStatus').textContent=rows.length?`最新 ${rows.length} 筆`:'尚未上傳';
+  if(priceMeta.asOf)$('#asOf').textContent=priceMeta.asOf;
+  const todayNote=$('#metricTodayNote');
+  if(todayNote)todayNote.textContent=priceMeta.priorDate?`相對 ${priceMeta.priorDate} 收盤`:'相對昨日收盤';
   const displayRows=sortState.key?[...rows].sort((a,b)=>((Number(a[sortState.key])||0)-(Number(b[sortState.key])||0))*(sortState.direction==='asc'?1:-1)):rows;
   $('#resultBody').innerHTML=rows.length?displayRows.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.ticker)}</td><td>${fmt(r.shares)}</td><td>${fmt(r.marketValue)}</td><td class="${r.todayGain>=0?'positive':'negative'}">${money(r.todayGain)}</td><td class="${(r.todayReturnPct||0)>=0?'positive':'negative'}">${(r.todayReturnPct||0)>=0?'+':''}${(r.todayReturnPct||0).toFixed(2)}%</td><td>${r.price.toLocaleString()}</td><td>${fmt(r.cost)}</td><td class="${r.gain>=0?'positive':'negative'}">${money(r.gain)}</td><td class="${r.returnPct>=0?'positive':'negative'}">${r.returnPct>=0?'+':''}${r.returnPct.toFixed(2)}%</td><td class="${r.gain20d>=0?'positive':'negative'}">${money(r.gain20d)}</td></tr>`).join(''):'<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:36px">請先上傳證券庫存截圖</td></tr>';
   document.querySelectorAll('[data-sort-col]').forEach(th=>{const active=th.dataset.sortCol===sortState.key;th.setAttribute('aria-sort',active?(sortState.direction==='asc'?'ascending':'descending'):'none');th.querySelector('span').textContent=active?(sortState.direction==='asc'?'↑':'↓'):'↕'});
@@ -41,8 +66,31 @@ function drawPie(data){
 function openEditor(){
   $('#editBody').innerHTML=rows.map((r,i)=>`<tr data-i="${i}"><td><input data-k="name" value="${esc(r.name)}"></td><td><input data-k="ticker" value="${esc(r.ticker)}"></td><td><input data-k="shares" type="number" step="any" value="${r.shares}"></td><td><input data-k="price" type="number" step="any" value="${r.price}"></td><td><input data-k="costPrice" type="number" step="any" value="${r.costPrice}"></td></tr>`).join(''); $('#editDialog').showModal();
 }
-$('#editBtn').onclick=openEditor;$('#applyBtn').onclick=e=>{e.preventDefault();rows=[...$('#editBody').rows].map(tr=>{const o={};tr.querySelectorAll('input').forEach(x=>o[x.dataset.k]=['name','ticker'].includes(x.dataset.k)?x.value:Number(x.value));o.cost=Math.round(o.shares*o.costPrice);o.marketValue=Math.round(o.shares*o.price);o.gain=o.marketValue-o.cost;o.returnPct=o.cost?o.gain/o.cost*100:0;o.todayGain=0;o.todayReturnPct=0;o.gain20d=0;return o}).filter(r=>r.ticker&&r.shares);saveLastResult();$('#editDialog').close();render()};
-$('#refreshPricesBtn').onclick=refreshMarketPrices;
+$('#editBtn').onclick=openEditor;
+$('#applyBtn').onclick=async e=>{
+  e.preventDefault();
+  rows=[...$('#editBody').rows].map(tr=>{
+    const o={};
+    tr.querySelectorAll('input').forEach(x=>{
+      const k=x.dataset.k;
+      o[k]=k==='ticker'?x.value.trim().toUpperCase():k==='name'?x.value.trim():Number(x.value);
+    });
+    o.cost=Math.round(o.shares*o.costPrice);
+    o.marketValue=Math.round(o.shares*o.price);
+    o.gain=o.marketValue-o.cost;
+    o.returnPct=o.cost?o.gain/o.cost*100:0;
+    o.todayGain=0;o.todayReturnPct=0;o.gain20d=0;
+    return o;
+  }).filter(r=>r.ticker&&r.shares);
+  $('#editDialog').close();
+  render();
+  if(rows.length){
+    try{await enrichReturns(rows)}catch{}
+    saveLastResult();
+    render();
+  }
+};
+$('#refreshPricesBtn').onclick=()=>refreshMarketPrices();
 $('#remarkBtn').onclick=()=>{const panel=$('#remarkPanel'),button=$('#remarkBtn'),open=panel.hidden;panel.hidden=!open;button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起':'提醒: 系統所採資訊或有時差'};
 $('#uploadRemarkBtn').onclick=()=>{const panel=$('#uploadRemarkPanel'),button=$('#uploadRemarkBtn'),open=panel.hidden;panel.hidden=!open;button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起':'提醒: 系統所採資訊或有時差'};
 let lastBrandTap=0;
@@ -70,15 +118,87 @@ function parseTickers(text){const known=Object.keys(knownNames),used=new Set(),o
 function tableRowStart(source){const c=source.getContext('2d',{willReadFrequently:true}),data=c.getImageData(0,0,source.width,source.height).data,from=Math.floor(source.height*.14),to=Math.floor(source.height*.35);let last=-1;for(let y=from;y<to;y++){let r=0,g=0,b=0,n=0;for(let x=0;x<source.width;x+=4){const i=(y*source.width+x)*4;r+=data[i];g+=data[i+1];b+=data[i+2];n++}if(b/n-r/n>25&&b/n-g/n>15)last=y}return last>0?last+5:Math.round(source.height*.22)}
 function cellImage(source,x0,x1,y0,y1,scale=6){const out=document.createElement('canvas'),w=Math.max(1,Math.round((x1-x0)*source.width)),h=Math.max(1,Math.round(y1-y0));out.width=w*scale;out.height=h*scale;const c=out.getContext('2d');c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';c.filter='grayscale(1) contrast(1.35)';c.drawImage(source,Math.round(x0*source.width),Math.round(y0),w,h,0,0,out.width,out.height);return out}
 function numberFromOCR(text){const m=String(text).replace(/\s/g,'').match(/[+−-]?\d[\d,]*(?:\.\d+)?/);return m?Number(m[0].replace(/,/g,'').replace('−','-')):NaN}
-async function readGridRows(source,worker,tickers,onProgress){const start=tableRowStart(source),rowHeight=source.height*.03402,cols=[[.139,.21],[.311,.401],[.401,.499],[.499,.61],[.61,.714],[.714,.824]],result=[];await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789.,-+'});for(let i=0;i<tickers.length;i++){const y=start+i*rowHeight,values=[];for(let j=0;j<cols.length;j++){const [x0,x1]=cols[j],cell=cellImage(source,x0+.004,x1-.004,y+4,y+rowHeight-5),ocr=await worker.recognize(cell);values.push(numberFromOCR(ocr.data.text));onProgress?.(Math.round(((i*cols.length+j+1)/(tickers.length*cols.length))*100))}let [shares,price,seenMarket,costPrice,seenCost,gain]=values;const marketShares=price&&seenMarket?Math.round(seenMarket/price):0,costShares=costPrice&&seenCost?Math.round(seenCost/costPrice):0,marketSharesValid=marketShares&&Math.abs(seenMarket-marketShares*price)/seenMarket<.02,costSharesValid=costShares&&Math.abs(seenCost-costShares*costPrice)/seenCost<.02;if(marketSharesValid&&costSharesValid&&marketShares===costShares)shares=marketShares;else if(!shares&&marketSharesValid)shares=marketShares;else if(!shares&&costSharesValid)shares=costShares;if(!price&&shares&&seenMarket)price=seenMarket/shares;if(!costPrice&&shares&&seenCost)costPrice=seenCost/shares;let marketValue=shares&&price?Math.round(shares*price):Math.round(seenMarket||0);if(seenMarket&&marketValue&&Math.abs(seenMarket-marketValue)/marketValue<.02)marketValue=Math.round(seenMarket);let cost=shares&&costPrice?Math.round(shares*costPrice):Math.round(seenCost||0);if(seenCost&&cost&&Math.abs(seenCost-cost)/cost<.02)cost=Math.round(seenCost);if(Number.isFinite(gain)&&marketValue&&cost)gain=Math.abs(gain)*(marketValue>=cost?1:-1);else gain=marketValue-cost;const ticker=tickers[i],name=knownNames[ticker]||`台股 ${ticker}`;result.push({name,ticker,shares:Number(shares)||0,price:Number(price)||0,costPrice:Number(costPrice)||0,cost,marketValue,gain:Math.round(gain),returnPct:cost?gain/cost*100:0,todayGain:0,gain20d:0})}return result}
-async function enrichReturns(data){const asOf=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});$('#asOf').textContent=asOf;const response=await fetch(`/api/prices?tickers=${encodeURIComponent(data.map(r=>r.ticker).join(','))}&as_of=${asOf}`);if(!response.ok)return;const payload=await response.json();for(const row of data){const p=payload.prices?.[row.ticker];row.todayGain=p?.prior_close?Math.round((row.price-p.prior_close)*row.shares):0;row.todayReturnPct=p?.prior_close?(row.price-p.prior_close)/p.prior_close*100:0;row.gain20d=p?.baseline_close?Math.round((row.price-p.baseline_close)*row.shares):0}}
-async function refreshMarketPrices(){if(!rows.length){$('#ocrStatus').textContent='請先上傳或恢復持股資料';$('#ocrStatus').classList.add('show');return}const button=$('#refreshPricesBtn'),status=$('#ocrStatus');button.disabled=true;status.classList.add('show');status.textContent='正在抓取最新市價…';try{const asOf=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});const response=await fetch(`/api/prices?tickers=${encodeURIComponent(rows.map(r=>r.ticker).join(','))}&as_of=${asOf}`);if(!response.ok)throw new Error('price_fetch_failed');const payload=await response.json();let updated=0;for(const row of rows){const p=payload.prices?.[row.ticker];if(!p?.current_close)continue;row.price=Number(p.current_close);row.marketValue=Math.round(row.price*row.shares);row.gain=row.marketValue-row.cost;row.returnPct=row.cost?row.gain/row.cost*100:0;row.todayGain=p.prior_close?Math.round((row.price-p.prior_close)*row.shares):0;row.todayReturnPct=p.prior_close?(row.price-p.prior_close)/p.prior_close*100:0;row.gain20d=p.baseline_close?Math.round((row.price-p.baseline_close)*row.shares):0;updated++}if(!updated)throw new Error('no_prices');saveLastResult();render();status.textContent=`已用 ${updated} 檔最新市價重算，股數與持股不變。`}catch(err){status.textContent='目前沒有可用的更新市價，持股資料未變更。'}finally{button.disabled=false}}
+async function readGridRows(source,worker,tickers,onProgress){const start=tableRowStart(source),rowHeight=source.height*.03402,cols=[[.139,.21],[.311,.401],[.401,.499],[.499,.61],[.61,.714],[.714,.824]],result=[];await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789.,-+'});for(let i=0;i<tickers.length;i++){const y=start+i*rowHeight,values=[];for(let j=0;j<cols.length;j++){const [x0,x1]=cols[j],cell=cellImage(source,x0+.004,x1-.004,y+4,y+rowHeight-5),ocr=await worker.recognize(cell);values.push(numberFromOCR(ocr.data.text));onProgress?.(Math.round(((i*cols.length+j+1)/(tickers.length*cols.length))*100))}let [shares,price,seenMarket,costPrice,seenCost,gain]=values;const marketShares=price&&seenMarket?Math.round(seenMarket/price):0,costShares=costPrice&&seenCost?Math.round(seenCost/costPrice):0,marketSharesValid=marketShares&&Math.abs(seenMarket-marketShares*price)/seenMarket<.02,costSharesValid=costShares&&Math.abs(seenCost-costShares*costPrice)/seenCost<.02;if(marketSharesValid&&costSharesValid&&marketShares===costShares)shares=marketShares;else if(!shares&&marketSharesValid)shares=marketShares;else if(!shares&&costSharesValid)shares=costShares;if(!price&&shares&&seenMarket)price=seenMarket/shares;if(!costPrice&&shares&&seenCost)costPrice=seenCost/shares;let marketValue=shares&&price?Math.round(shares*price):Math.round(seenMarket||0);if(seenMarket&&marketValue&&Math.abs(seenMarket-marketValue)/marketValue<.02)marketValue=Math.round(seenMarket);let cost=shares&&costPrice?Math.round(shares*costPrice):Math.round(seenCost||0);if(seenCost&&cost&&Math.abs(seenCost-cost)/cost<.02)cost=Math.round(seenCost);if(Number.isFinite(gain)&&marketValue&&cost)gain=Math.abs(gain)*(marketValue>=cost?1:-1);else gain=marketValue-cost;const ticker=tickers[i],name=knownNames[ticker]||`台股 ${ticker}`;result.push({name,ticker,shares:Number(shares)||0,price:Number(price)||0,costPrice:Number(costPrice)||0,cost,marketValue,gain:Math.round(gain),returnPct:cost?gain/cost*100:0,todayGain:0,todayReturnPct:0,gain20d:0})}return result}
+async function enrichReturns(data){
+  const asOf=todayTaipei();
+  priceMeta.asOf=asOf;
+  $('#asOf').textContent=asOf;
+  const response=await fetch(`/api/prices?tickers=${encodeURIComponent(data.map(r=>r.ticker).join(','))}&as_of=${asOf}`);
+  if(!response.ok)return;
+  const payload=await response.json();
+  let priorDate=null;
+  for(const row of data){
+    const p=payload.prices?.[row.ticker];
+    const prevClose=p?.current_date===asOf?p.prior_close:(p?.previous_close??p?.prior_close);
+    const prevDate=p?.current_date===asOf?p.prior_date:(p?.previous_close_date??p?.prior_date);
+    if(prevDate&&(!priorDate||prevDate>priorDate))priorDate=prevDate;
+    row.todayGain=prevClose?Math.round((row.price-prevClose)*row.shares):0;
+    row.todayReturnPct=prevClose?(row.price-prevClose)/prevClose*100:0;
+    row.gain20d=p?.baseline_close?Math.round((row.price-p.baseline_close)*row.shares):0;
+  }
+  priceMeta.priorDate=priorDate;
+}
+async function refreshMarketPrices({auto=false}={}){
+  if(!rows.length){
+    if(!auto){$('#ocrStatus').textContent='請先上傳或恢復持股資料';$('#ocrStatus').classList.add('show')}
+    return;
+  }
+  const button=$('#refreshPricesBtn'),status=$('#ocrStatus');
+  button.disabled=true;status.classList.add('show');status.textContent='正在抓取最新市價…';
+  try{
+    const asOf=todayTaipei();
+    const response=await fetch(`/api/prices?tickers=${encodeURIComponent(rows.map(r=>r.ticker).join(','))}&as_of=${asOf}`);
+    if(!response.ok)throw new Error('price_fetch_failed');
+    const payload=await response.json();
+    const prices=payload.prices||{};
+    let latestDate='';
+    for(const row of rows){
+      const d=prices[row.ticker]?.current_date;
+      if(d&&d>latestDate)latestDate=d;
+    }
+    if(!latestDate)throw new Error('no_prices');
+    let latestQuoteTime='';
+    let priorDate='';
+    let updated=0;
+    const missing=[];
+    for(const row of rows){
+      const p=prices[row.ticker];
+      if(!p?.current_close){missing.push(row.ticker);continue}
+      row.price=Number(p.current_close);
+      if(!row.cost&&row.shares&&row.costPrice)row.cost=Math.round(row.shares*row.costPrice);
+      row.marketValue=Math.round(row.price*row.shares);
+      row.gain=row.marketValue-row.cost;
+      row.returnPct=row.cost?row.gain/row.cost*100:0;
+      if(p.current_date===latestDate){
+        row.todayGain=p.prior_close?Math.round((row.price-p.prior_close)*row.shares):0;
+        row.todayReturnPct=p.prior_close?(row.price-p.prior_close)/p.prior_close*100:0;
+        if(p.quote_time&&p.quote_time>latestQuoteTime)latestQuoteTime=p.quote_time;
+        if(p.prior_date&&p.prior_date>priorDate)priorDate=p.prior_date;
+      }else{
+        row.todayGain=0;
+        row.todayReturnPct=0;
+      }
+      row.gain20d=p.baseline_close?Math.round((row.price-p.baseline_close)*row.shares):0;
+      updated++;
+    }
+    if(!updated)throw new Error('no_prices');
+    priceMeta.asOf=formatQuoteLabel(latestDate,latestQuoteTime);
+    priceMeta.priorDate=priorDate||null;
+    saveLastResult();render();
+    const missingNote=missing.length?`（${missing.length} 檔無報價：${missing.join('、')}）`:'';
+    status.textContent=`已用 ${updated} 檔最新市價重算（${priceMeta.asOf}），股數與持股不變。${missingNote}`;
+  }catch(err){
+    status.textContent='目前沒有可用的更新市價，持股資料未變更。';
+  }finally{button.disabled=false}
+}
 function parseNumericRows(text,tickers){
   const found=[];
   for(const line of text.split(/\n+/)){const nums=(line.match(/[+−-]?\d[\d,]*(?:\.\d+)?/g)||[]).map(v=>Number(v.replace(/,/g,'').replace('−','-'))).filter(Number.isFinite);let best=null;
     for(let i=0;i<=nums.length-7;i++){const [shares,available,price,marketValue,costPrice,cost,gain]=nums.slice(i,i+7);if(shares<=0||available<=0||price<=0||marketValue<=0||costPrice<=0||cost<=0)continue;if(Math.abs(shares-available)>Math.max(2,shares*.02))continue;const marketError=Math.abs(marketValue-shares*price)/marketValue,costError=Math.abs(cost-shares*costPrice)/cost;if(marketError>.08||costError>.08)continue;const score=marketError+costError;if(!best||score<best.score)best={shares,price,marketValue:Math.round(marketValue),costPrice,cost:Math.round(cost),gain:Math.round(gain),score};}
     if(best)found.push(best);
   }
-  const knownTickers=tickers.filter(t=>knownNames[t]),aligned=tickers.length>found.length&&knownTickers.length===found.length?knownTickers:tickers,out=found.map((r,i)=>{const ticker=aligned[i]||'',name=knownNames[ticker]||`台股 ${ticker||'待確認'}`,gain=Number.isFinite(r.gain)?r.gain:r.marketValue-r.cost;return {...r,name,ticker,gain,returnPct:r.cost?gain/r.cost*100:0,todayGain:0,gain20d:0}});return {rows:out,complete:out.length===aligned.length&&out.every(r=>r.ticker)};
+  const knownTickers=tickers.filter(t=>knownNames[t]),aligned=tickers.length>found.length&&knownTickers.length===found.length?knownTickers:tickers,out=found.map((r,i)=>{const ticker=aligned[i]||'',name=knownNames[ticker]||`台股 ${ticker||'待確認'}`,gain=Number.isFinite(r.gain)?r.gain:r.marketValue-r.cost;return {...r,name,ticker,gain,returnPct:r.cost?gain/r.cost*100:0,todayGain:0,todayReturnPct:0,gain20d:0}});return {rows:out,complete:out.length===aligned.length&&out.every(r=>r.ticker)};
 }
-addEventListener('resize',()=>{drawHistory();drawPie(rows)});render();
+addEventListener('resize',()=>{drawHistory();drawPie(rows)});
+render();
+if(rows.length){const savedDate=savedResultDate();if(!savedDate||savedDate<todayTaipei())refreshMarketPrices({auto:true})}
