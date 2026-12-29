@@ -32,7 +32,7 @@
         <div class="upload-actions">
           <label class="upload-button" for="fileInput">選擇截圖</label>
           <button id="refreshPricesBtn" class="ghost-button" type="button">更新市價重算</button>
-          <button id="uploadRemarkBtn" class="remark-button" type="button" aria-expanded="false" aria-controls="uploadRemarkPanel">備註</button>
+          <button id="uploadRemarkBtn" class="remark-button" type="button" aria-expanded="false" aria-controls="uploadRemarkPanel">提醒: 系統所採資訊或有時差</button>
           <input id="fileInput" type="file" accept="image/*" hidden>
         </div>
         <p class="privacy">圖片會加密傳送並保存於本站資料庫；OCR 在你的瀏覽器內執行。</p>
@@ -77,7 +77,7 @@
       <article class="panel pie-panel">
         <div class="section-head">
           <div><p class="eyebrow">PORTFOLIO MIX</p><h2>主要持股配置</h2></div>
-          <div class="pie-tools"><span class="unit">&gt; 7%</span><button id="remarkBtn" class="remark-button" type="button" aria-expanded="false" aria-controls="remarkPanel">備註</button></div>
+          <div class="pie-tools"><span class="unit">&gt; 7%</span><button id="remarkBtn" class="remark-button" type="button" aria-expanded="false" aria-controls="remarkPanel">提醒: 系統所採資訊或有時差</button></div>
         </div>
         <div class="mix-controls" aria-label="配置計算方式"><button type="button" data-mix="market" class="active">市值</button><button type="button" data-mix="gain">未實現損益</button></div>
         <div class="pie-layout">
@@ -129,6 +129,6 @@
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="app.js?v=28"></script>
+  <script src="app.js?v=29"></script>
 </body>
 </html>
