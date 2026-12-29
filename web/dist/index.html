@@ -31,6 +31,7 @@
         <p class="lede">上傳證券庫存損益截圖，核對辨識結果後，即時產生持股明細、台股市值／成本歷史，以及配置圓餅圖。</p>
         <div class="upload-actions">
           <label class="upload-button" for="fileInput">選擇截圖</label>
+          <button id="refreshPricesBtn" class="ghost-button" type="button">更新市價重算</button>
           <button id="uploadRemarkBtn" class="remark-button" type="button" aria-expanded="false" aria-controls="uploadRemarkPanel">備註</button>
           <input id="fileInput" type="file" accept="image/*" hidden>
         </div>
@@ -128,6 +129,6 @@
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="app.js?v=27"></script>
+  <script src="app.js?v=28"></script>
 </body>
 </html>
