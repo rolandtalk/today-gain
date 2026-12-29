@@ -87,7 +87,7 @@ class Handler(SimpleHTTPRequestHandler):
             placeholders = ",".join("?" for _ in tickers)
             market = sqlite3.connect(MARKET_DB_PATH)
             rows = market.execute(
-                f"SELECT ticker, trade_date, close FROM prices WHERE ticker IN ({placeholders}) AND trade_date < ? ORDER BY ticker, trade_date DESC",
+                f"SELECT ticker, trade_date, close FROM prices WHERE ticker IN ({placeholders}) AND trade_date <= ? ORDER BY ticker, trade_date DESC",
                 (*tickers, as_of),
             ).fetchall()
             market.close()
@@ -97,9 +97,14 @@ class Handler(SimpleHTTPRequestHandler):
             payload = {}
             for ticker, values in grouped.items():
                 if values:
-                    payload[ticker] = {"prior_date": values[0][0], "prior_close": values[0][1]}
-                if len(values) > 20:
-                    payload[ticker].update({"baseline_date": values[20][0], "baseline_close": values[20][1]})
+                    current = values[0]
+                    prior = next((v for v in values if v[0] < current[0]), None)
+                    payload[ticker] = {"current_date": current[0], "current_close": current[1]}
+                    if prior:
+                        payload[ticker].update({"prior_date": prior[0], "prior_close": prior[1]})
+                    before = [v for v in values if v[0] < as_of]
+                    if len(before) > 20:
+                        payload[ticker].update({"baseline_date": before[20][0], "baseline_close": before[20][1]})
             return self.send_json(200, {"as_of": as_of, "prices": payload})
         return super().do_GET()
 
