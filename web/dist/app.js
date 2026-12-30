@@ -187,10 +187,60 @@ document.querySelectorAll('.sort-button').forEach(button=>button.onclick=()=>{co
 
 const drop=$('#dropZone'),fileInput=$('#fileInput');drop.onclick=e=>{if(!e.target.closest('button'))fileInput.click()};['dragenter','dragover'].forEach(n=>drop.addEventListener(n,e=>{e.preventDefault();drop.classList.add('dragging')}));['dragleave','drop'].forEach(n=>drop.addEventListener(n,e=>{e.preventDefault();drop.classList.remove('dragging')}));drop.addEventListener('drop',e=>handleFile(e.dataTransfer.files[0]));fileInput.onchange=()=>handleFile(fileInput.files[0]);
 async function preserveUpload(file){const response=await fetch('/api/uploads',{method:'POST',headers:{'Content-Type':file.type,'X-Filename':encodeURIComponent(file.name||'portfolio-image')},body:file});if(!response.ok)throw new Error(`upload_${response.status}`);return response.json()}
+async function ocrWithGemini(file){
+  const response=await fetch('/api/ocr',{method:'POST',headers:{'Content-Type':file.type||'image/jpeg','X-Filename':encodeURIComponent(file.name||'portfolio-image')},body:file});
+  if(!response.ok){
+    let code=`ocr_${response.status}`;
+    try{const err=await response.json();if(err?.error)code=err.error}catch{}
+    throw new Error(code);
+  }
+  const payload=await response.json();
+  if(!Array.isArray(payload.rows)||!payload.rows.length)throw new Error('no_holdings_found');
+  return payload.rows.map(r=>({
+    name:String(r.name||knownNames[r.ticker]||`台股 ${r.ticker}`).trim(),
+    ticker:String(r.ticker||'').trim().toUpperCase(),
+    shares:Number(r.shares)||0,
+    price:Number(r.price)||0,
+    costPrice:Number(r.costPrice)||0,
+    cost:Number(r.cost)||0,
+    marketValue:Number(r.marketValue)||0,
+    gain:Number(r.gain)||0,
+    returnPct:Number(r.returnPct)||0,
+    todayGain:0,
+    todayReturnPct:0,
+    gain20d:0
+  })).filter(r=>r.ticker&&r.shares>0);
+}
 async function handleFile(file){
-  if(!file||!file.type.startsWith('image/'))return;rows=[];render();const url=URL.createObjectURL(file);$('#preview').src=url;$('#preview').style.display='block';$('#uploadIdle').style.display='none';drop.classList.add('scanning');const status=$('#ocrStatus');status.classList.add('show');status.textContent='正在保存原圖…';let uploadNote='';try{const saved=await preserveUpload(file);uploadNote=`；原圖已保存 #${saved.id}`}catch(err){uploadNote='；原圖保存失敗'}status.textContent='正在載入中文 OCR…';
-  let worker;
-  try{const {source,blue}=await prepareOCRImages(file);worker=await Tesseract.createWorker('eng');await worker.setParameters({tessedit_pageseg_mode:'6',tessedit_char_whitelist:'0123456789\n '});const tickerResult=await worker.recognize(blue);const rawTickers=parseTickers(tickerResult.data.text),knownTickers=rawTickers.filter(t=>knownNames[t]),tickers=knownTickers.length>=3&&knownTickers.length/rawTickers.length>=.7?knownTickers:rawTickers;if(tickers.length<3)throw new Error('ticker_rows_missing');status.textContent=`已找到 ${tickers.length} 列，正在逐欄辨識…`;rows=await readGridRows(source,worker,tickers,p=>status.textContent=`正在逐欄辨識 ${p}%`);status.textContent='正在計算本日與 20 日盈虧…';await enrichReturns(rows);render();const incomplete=rows.filter(r=>!r.ticker||!r.shares||!r.price||!r.costPrice).length;if(!incomplete){saveLastResult();status.textContent=`已辨識 ${rows.length} 筆，結果已保存在此裝置。`}else{status.textContent=`已辨識 ${rows.length} 筆，其中 ${incomplete} 筆需要補正。`;openEditor()}}catch(err){rows=loadLastResult();render();status.textContent=rows.length?'OCR 暫時無法完成；已保留此裝置上次的有效結果。':'OCR 暫時無法完成，請重試或手動輸入。';if(!rows.length)openEditor()}finally{await worker?.terminate();status.textContent+=uploadNote;drop.classList.remove('scanning')}
+  if(!file||!file.type.startsWith('image/'))return;rows=[];render();const url=URL.createObjectURL(file);$('#preview').src=url;$('#preview').style.display='block';$('#uploadIdle').style.display='none';drop.classList.add('scanning');const status=$('#ocrStatus');status.classList.add('show');status.textContent='正在保存原圖…';let uploadNote='';try{const saved=await preserveUpload(file);uploadNote=`；原圖已保存 #${saved.id}`}catch(err){uploadNote='；原圖保存失敗'}
+  let worker,ocrLabel='Gemini Vision';
+  try{
+    status.textContent='正在使用 Gemini Vision 辨識截圖…';
+    let parsedRows=null;
+    try{
+      parsedRows=await ocrWithGemini(file);
+    }catch(geminiErr){
+      ocrLabel='瀏覽器 OCR';
+      status.textContent=geminiErr.message==='gemini_not_configured'?'Gemini Vision 尚未設定，改用瀏覽器 OCR…':'Gemini Vision 暫不可用，改用瀏覽器 OCR…';
+      const {source,blue}=await prepareOCRImages(file);
+      worker=await Tesseract.createWorker('eng');
+      await worker.setParameters({tessedit_pageseg_mode:'6',tessedit_char_whitelist:'0123456789\n '});
+      const tickerResult=await worker.recognize(blue);
+      const rawTickers=parseTickers(tickerResult.data.text),knownTickers=rawTickers.filter(t=>knownNames[t]),tickers=knownTickers.length>=3&&knownTickers.length/rawTickers.length>=.7?knownTickers:rawTickers;
+      if(tickers.length<3)throw new Error('ticker_rows_missing');
+      status.textContent=`已找到 ${tickers.length} 列，正在逐欄辨識…`;
+      parsedRows=await readGridRows(source,worker,tickers,p=>status.textContent=`正在逐欄辨識 ${p}%`);
+    }
+    rows=parsedRows;
+    status.textContent='正在計算本日與 20 日盈虧…';
+    await enrichReturns(rows);
+    render();
+    const incomplete=rows.filter(r=>!r.ticker||!r.shares||!r.price||!r.costPrice).length;
+    if(!incomplete){saveLastResult();status.textContent=`已用 ${ocrLabel} 辨識 ${rows.length} 筆，結果已保存在此裝置。`}
+    else{status.textContent=`已用 ${ocrLabel} 辨識 ${rows.length} 筆，其中 ${incomplete} 筆需要補正。`;openEditor()}
+  }catch(err){
+    rows=loadLastResult();render();status.textContent=rows.length?'OCR 暫時無法完成；已保留此裝置上次的有效結果。':'OCR 暫時無法完成，請重試或手動輸入。';if(!rows.length)openEditor()
+  }finally{await worker?.terminate();status.textContent+=uploadNote;drop.classList.remove('scanning')}
 }
 async function prepareOCRImages(file){
   const image=await createImageBitmap(file),source=document.createElement('canvas');source.width=image.width;source.height=image.height;source.getContext('2d').drawImage(image,0,0);

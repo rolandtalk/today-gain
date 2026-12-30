@@ -35,10 +35,10 @@
           <button id="uploadRemarkBtn" class="remark-button" type="button" aria-expanded="false" aria-controls="uploadRemarkPanel">提醒: 系統所採資訊或有時差</button>
           <input id="fileInput" type="file" accept="image/*" hidden>
         </div>
-        <p class="privacy">圖片會加密傳送並保存於本站資料庫；OCR 在你的瀏覽器內執行。</p>
+        <p class="privacy">圖片會加密傳送並保存於本站資料庫；優先使用 Gemini Vision 辨識，必要時退回瀏覽器 OCR。</p>
         <div id="uploadRemarkPanel" class="remark-panel upload-remark" hidden>
           <strong>圖片與辨識備註</strong>
-          <p>本網站為公開服務。選取圖片後，原圖會保存於本站資料庫；OCR 在訪客的瀏覽器內執行，辨識結果不會套用其他訪客或先前圖片的持股。請在使用結果前核對股票代號、股數、市價及成本價，並避免上傳不希望保存的個人資料。</p>
+          <p>本網站為公開服務。選取圖片後，原圖會保存於本站資料庫，並優先透過 Gemini Vision 辨識持股明細（若未啟用則退回瀏覽器 OCR），辨識結果不會套用其他訪客或先前圖片的持股。請在使用結果前核對股票代號、股數、市價及成本價，並避免上傳不希望保存的個人資料。</p>
         </div>
       </div>
       <div class="upload-card" id="dropZone">
@@ -131,6 +131,6 @@
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="app.js?v=33"></script>
+  <script src="app.js?v=34"></script>
 </body>
 </html>

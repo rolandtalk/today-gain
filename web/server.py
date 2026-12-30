@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
@@ -10,6 +11,7 @@ import re
 import sqlite3
 import threading
 import time
+import urllib.error
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
 import urllib.request
 from zoneinfo import ZoneInfo
@@ -25,6 +27,50 @@ LIVE_CACHE_TTL_SECONDS = 60
 YAHOO_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
 TWSE_MIS_URL = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
 USER_AGENT = "Mozilla/5.0 (compatible; TodayGain/1.0)"
+GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions"
+DEFAULT_GEMINI_MODEL = "gemini-helium"
+KNOWN_NAMES = {
+    "1519": "華城", "1802": "台玻", "2049": "上銀", "2308": "台達電",
+    "2317": "鴻海", "2330": "台積電", "2379": "瑞昱", "2395": "研華",
+    "2454": "聯發科", "2882": "國泰金", "3008": "大立光", "3131": "弘塑",
+    "3443": "創意", "6139": "亞翔", "6190": "萬泰科", "6290": "良維",
+    "6446": "藥華藥", "8054": "安國",
+}
+GEMINI_OCR_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "holdings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Traditional Chinese stock/ETF name as shown"},
+                    "ticker": {"type": "string", "description": "4-6 char Taiwan stock/ETF code, e.g. 2330, 00878, 00679B"},
+                    "shares": {"type": ["number", "null"], "description": "Exact share count (股數/庫存股數)"},
+                    "price": {"type": ["number", "null"], "description": "Current market price (市價/現價), null if not visible"},
+                    "marketValue": {"type": ["number", "null"], "description": "Market value in TWD (市值), null if not visible"},
+                    "costPrice": {"type": ["number", "null"], "description": "Average cost price per share (成本價/均價), null if not visible"},
+                    "cost": {"type": ["number", "null"], "description": "Total cost in TWD (成本), null if not visible"},
+                    "gain": {"type": ["number", "null"], "description": "Unrealized PnL in TWD (預估損益/未實現損益), signed number (red is positive, green is negative in Taiwan), null if not visible"},
+                },
+                "required": ["name", "ticker", "shares", "price", "marketValue", "costPrice", "cost", "gain"],
+            },
+        }
+    },
+    "required": ["holdings"],
+}
+GEMINI_OCR_PROMPT = (
+    "You are a precise Taiwan stock brokerage portfolio OCR extractor. "
+    "Read the uploaded brokerage holdings / inventory PnL screenshot carefully, regardless of image size, zoom, orientation, or which columns are visible.\n"
+    "Rules:\n"
+    "1. Extract EVERY visible Taiwan stock or ETF holding row in top-to-bottom order. Do NOT invent rows and do NOT include header, total, summary, or footer rows.\n"
+    "2. `ticker` must be the exact 4-6 character Taiwan stock/ETF code (digits plus optional trailing letter like 00679B).\n"
+    "3. `shares` must be the exact share count from the 股數 / 庫存 column (strip commas).\n"
+    "4. `price` = 市價/現價, `marketValue` = 市值, `costPrice` = 成本價/均價, `cost` = 成本, `gain` = 預估損益/未實現損益.\n"
+    "5. Preserve exact signs on `gain` (in Taiwan brokerage UIs, red/+ is positive and green/- is negative). Strip commas and currency symbols.\n"
+    "6. If any column is cut off, covered, or absent in this screenshot, set that field to null instead of guessing.\n"
+    "Return JSON matching the required schema only."
+)
 
 _CACHE_LOCK = threading.Lock()
 _LIVE_CACHE: dict[str, tuple[float, dict]] = {}
@@ -37,6 +83,202 @@ def today_taipei() -> str:
 
 def live_prices_enabled() -> bool:
     return os.environ.get("TODAYGAIN_LIVE_PRICES", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def gemini_api_key() -> str:
+    return os.environ.get("GEMINI_API_KEY", "").strip()
+
+
+def gemini_model() -> str:
+    return os.environ.get("TODAYGAIN_GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+
+
+def gemini_interactions_url() -> str:
+    return os.environ.get("TODAYGAIN_GEMINI_URL", GEMINI_INTERACTIONS_URL).strip() or GEMINI_INTERACTIONS_URL
+
+
+def _parse_optional_number(value) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().replace(",", "").replace("−", "-").replace("NT$", "").replace("$", "")
+    if not text or text in {"-", "--", "N/A", "null"}:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _extract_interaction_text(payload: dict) -> str:
+    if isinstance(payload.get("output_text"), str) and payload["output_text"].strip():
+        return payload["output_text"].strip()
+    texts: list[str] = []
+    for step in payload.get("steps") or []:
+        if step.get("type") != "model_output":
+            continue
+        for item in step.get("content") or []:
+            if item.get("type") == "text" and isinstance(item.get("text"), str):
+                texts.append(item["text"])
+    if texts:
+        return "".join(texts).strip()
+    for out in payload.get("outputs") or []:
+        if out.get("type") == "text" and isinstance(out.get("text"), str):
+            texts.append(out["text"])
+    return "".join(texts).strip()
+
+
+def _strip_json_fences(text: str) -> str:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
+def normalize_gemini_holdings(raw_holdings: list[dict], *, fill_live_prices: bool = True) -> list[dict]:
+    normalized: list[dict] = []
+    for item in raw_holdings:
+        if not isinstance(item, dict):
+            continue
+        raw_ticker = str(item.get("ticker") or "").strip().upper()
+        match = re.search(r"[0-9]{4,6}[A-Z]?", raw_ticker)
+        ticker = match.group(0) if match else ""
+        if not ticker or not TICKER_RE.fullmatch(ticker):
+            continue
+
+        shares = _parse_optional_number(item.get("shares"))
+        price = _parse_optional_number(item.get("price"))
+        market_value = _parse_optional_number(item.get("marketValue"))
+        cost_price = _parse_optional_number(item.get("costPrice"))
+        cost = _parse_optional_number(item.get("cost"))
+        gain = _parse_optional_number(item.get("gain"))
+
+        if (shares is None or shares <= 0) and market_value and price and price > 0:
+            shares = round(market_value / price)
+        if (shares is None or shares <= 0) and cost and cost_price and cost_price > 0:
+            shares = round(cost / cost_price)
+        if shares is None or shares <= 0:
+            continue
+
+        if (price is None or price <= 0) and market_value and market_value > 0:
+            price = round(market_value / shares, 2)
+        if (cost_price is None or cost_price <= 0) and cost and cost > 0:
+            cost_price = round(cost / shares, 2)
+        if (market_value is None or market_value <= 0) and price and price > 0:
+            market_value = round(shares * price)
+        if (cost is None or cost <= 0) and cost_price and cost_price > 0:
+            cost = round(shares * cost_price)
+
+        final_price = round(price, 4) if price and price > 0 else 0.0
+        final_cost_price = round(cost_price, 4) if cost_price and cost_price > 0 else 0.0
+        final_market = round(market_value) if market_value and market_value > 0 else 0
+        final_cost = round(cost) if cost and cost > 0 else 0
+
+        if gain is not None:
+            final_gain = round(gain)
+        elif final_market > 0 and final_cost > 0:
+            final_gain = final_market - final_cost
+        else:
+            final_gain = 0
+
+        name = str(item.get("name") or "").strip() or KNOWN_NAMES.get(ticker) or f"台股 {ticker}"
+        normalized.append(
+            {
+                "name": name,
+                "ticker": ticker,
+                "shares": int(shares) if float(shares).is_integer() else round(shares, 4),
+                "price": final_price,
+                "costPrice": final_cost_price,
+                "cost": final_cost,
+                "marketValue": final_market,
+                "gain": final_gain,
+                "returnPct": (final_gain / final_cost * 100.0) if final_cost > 0 else 0.0,
+                "todayGain": 0,
+                "todayReturnPct": 0.0,
+                "gain20d": 0,
+            }
+        )
+
+    missing_price_tickers = [row["ticker"] for row in normalized if row["price"] <= 0]
+    if fill_live_prices and missing_price_tickers:
+        try:
+            prices = load_prices(list(dict.fromkeys(missing_price_tickers)), today_taipei())
+        except Exception:
+            prices = {}
+        for row in normalized:
+            if row["price"] > 0:
+                continue
+            quote = prices.get(row["ticker"])
+            if quote and quote.get("current_close"):
+                row["price"] = float(quote["current_close"])
+                row["marketValue"] = round(row["price"] * row["shares"])
+                if row["cost"] > 0:
+                    row["gain"] = row["marketValue"] - row["cost"]
+                    row["returnPct"] = row["gain"] / row["cost"] * 100.0
+
+    return normalized
+
+
+def _post_gemini_json(url: str, api_key: str, body: dict, timeout: float = 60.0) -> dict:
+    raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=raw,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+            "User-Agent": USER_AGENT,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.load(resp)
+
+
+def extract_holdings_with_gemini(
+    image_bytes: bytes,
+    mime_type: str,
+    *,
+    api_key: str | None = None,
+    model: str | None = None,
+    url: str | None = None,
+    poster=_post_gemini_json,
+    fill_live_prices: bool = True,
+) -> tuple[list[dict], str]:
+    key = gemini_api_key() if api_key is None else api_key
+    if not key:
+        raise RuntimeError("gemini_not_configured")
+    chosen_model = gemini_model() if model is None else model
+    endpoint = gemini_interactions_url() if url is None else url
+    request_body = {
+        "model": chosen_model,
+        "store": False,
+        "input": [
+            {"type": "text", "text": GEMINI_OCR_PROMPT},
+            {
+                "type": "image",
+                "data": base64.b64encode(image_bytes).decode("ascii"),
+                "mime_type": mime_type,
+                "resolution": "high",
+            },
+        ],
+        "response_format": {
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": GEMINI_OCR_SCHEMA,
+        },
+    }
+    response = poster(endpoint, key, request_body)
+    text = _strip_json_fences(_extract_interaction_text(response))
+    if not text:
+        raise ValueError("empty_gemini_response")
+    parsed = json.loads(text)
+    raw_holdings = parsed.get("holdings") if isinstance(parsed, dict) else parsed
+    if not isinstance(raw_holdings, list):
+        raise ValueError("invalid_gemini_holdings_schema")
+    return normalize_gemini_holdings(raw_holdings, fill_live_prices=fill_live_prices), chosen_model
 
 
 def connect():
@@ -413,28 +655,51 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self):
-        if self.path != "/api/uploads":
-            return self.send_json(404, {"error": "not_found"})
+    def _read_image_body(self):
         mime = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
         if not mime.startswith("image/"):
-            return self.send_json(415, {"error": "image_required"})
+            self.send_json(415, {"error": "image_required"})
+            return None, None
         if length < 1 or length > MAX_UPLOAD:
-            return self.send_json(413, {"error": "invalid_size", "max_bytes": MAX_UPLOAD})
+            self.send_json(413, {"error": "invalid_size", "max_bytes": MAX_UPLOAD})
+            return None, None
         data = self.rfile.read(length)
         if len(data) != length:
-            return self.send_json(400, {"error": "incomplete_upload"})
+            self.send_json(400, {"error": "incomplete_upload"})
+            return None, None
+        return mime, data
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        if parsed.path not in ("/api/uploads", "/api/ocr"):
+            return self.send_json(404, {"error": "not_found"})
+        mime, data = self._read_image_body()
+        if data is None:
+            return
+        if parsed.path == "/api/ocr":
+            if not gemini_api_key():
+                return self.send_json(503, {"error": "gemini_not_configured"})
+            try:
+                rows, used_model = extract_holdings_with_gemini(data, mime)
+            except urllib.error.HTTPError as exc:
+                return self.send_json(502, {"error": "gemini_ocr_failed", "status": exc.code})
+            except Exception as exc:
+                return self.send_json(502, {"error": "gemini_ocr_failed", "detail": type(exc).__name__})
+            if not rows:
+                return self.send_json(422, {"error": "no_holdings_found"})
+            return self.send_json(200, {"engine": "gemini", "model": used_model, "rows": rows})
+
         name = Path(unquote(self.headers.get("X-Filename", "portfolio-image"))).name[:255]
         digest = hashlib.sha256(data).hexdigest()
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with connect() as db:
             cur = db.execute(
                 "INSERT INTO uploaded_images(created_at, original_name, mime_type, byte_size, sha256, image_data) VALUES(?,?,?,?,?,?)",
-                (created_at, name, mime, length, digest, sqlite3.Binary(data)),
+                (created_at, name, mime, len(data), digest, sqlite3.Binary(data)),
             )
             upload_id = cur.lastrowid
         self.send_json(201, {"id": upload_id, "created_at": created_at, "sha256": digest})
@@ -444,7 +709,10 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/health":
             with connect() as db:
                 count = db.execute("SELECT COUNT(*) FROM uploaded_images").fetchone()[0]
-            return self.send_json(200, {"ok": True, "stored_images": count})
+            return self.send_json(
+                200,
+                {"ok": True, "stored_images": count, "gemini_configured": bool(gemini_api_key())},
+            )
         if parsed.path == "/api/prices":
             query = parse_qs(parsed.query)
             raw_tickers = query.get("tickers", [""])[0].split(",")

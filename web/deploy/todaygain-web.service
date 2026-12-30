@@ -7,6 +7,7 @@ WorkingDirectory=%h/todaygain
 Environment=TODAYGAIN_PUBLIC_DIR=%h/todaygain/public
 Environment=TODAYGAIN_DB=%h/todaygain/data/todaygain.sqlite3
 Environment=TODAYGAIN_MARKET_DB=%h/todaygain/data/market.sqlite3
+EnvironmentFile=-%h/todaygain/.env
 ExecStart=/usr/bin/python3 %h/todaygain/server.py
 Restart=on-failure
 RestartSec=5

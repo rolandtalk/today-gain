@@ -1,10 +1,12 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -276,6 +278,140 @@ class WebPricesTests(unittest.TestCase):
             server.server_close()
             web_server.MARKET_DB_PATH = orig_market
             web_server.live_prices_enabled = orig_live
+
+
+class GeminiOcrTests(unittest.TestCase):
+    def test_extract_holdings_with_gemini_calls_interactions_v1_and_derives_missing_columns(self):
+        captured = {}
+
+        def fake_poster(url, api_key, body):
+            captured["url"] = url
+            captured["api_key"] = api_key
+            captured["body"] = body
+            return {
+                "id": "int_test",
+                "steps": [
+                    {
+                        "type": "model_output",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": json.dumps(
+                                    {
+                                        "holdings": [
+                                            {
+                                                "name": "華城",
+                                                "ticker": "1519",
+                                                "shares": 17,
+                                                "price": 679,
+                                                "marketValue": 11543,
+                                                "costPrice": 483.35,
+                                                "cost": 8217,
+                                                "gain": 3285,
+                                            },
+                                            {
+                                                # Covered/missing marketValue & gain & costPrice
+                                                "name": "台達電",
+                                                "ticker": "2308",
+                                                "shares": 33,
+                                                "price": 1080,
+                                                "marketValue": None,
+                                                "costPrice": None,
+                                                "cost": 46881,
+                                                "gain": None,
+                                            },
+                                            {
+                                                # 5-digit ETF
+                                                "name": "國泰永續高股息",
+                                                "ticker": "00878",
+                                                "shares": 1000,
+                                                "price": 22.5,
+                                                "marketValue": 22500,
+                                                "costPrice": 21.0,
+                                                "cost": 21000,
+                                                "gain": 1500,
+                                            },
+                                            {
+                                                # Summary row with invalid ticker should be ignored
+                                                "name": "合計",
+                                                "ticker": "",
+                                                "shares": 1050,
+                                                "price": None,
+                                                "marketValue": 69683,
+                                                "costPrice": None,
+                                                "cost": 76098,
+                                                "gain": -6415,
+                                            },
+                                        ]
+                                    }
+                                ),
+                            }
+                        ],
+                    }
+                ],
+            }
+
+        rows, model = web_server.extract_holdings_with_gemini(
+            b"\xff\xd8\xfftest",
+            "image/jpeg",
+            api_key="test-key",
+            model="gemini-helium",
+            poster=fake_poster,
+            fill_live_prices=False,
+        )
+        self.assertEqual(model, "gemini-helium")
+        self.assertEqual(captured["url"], web_server.GEMINI_INTERACTIONS_URL)
+        self.assertEqual(captured["api_key"], "test-key")
+        self.assertFalse(captured["body"]["store"])
+        self.assertEqual(captured["body"]["input"][1]["resolution"], "high")
+        self.assertEqual(captured["body"]["response_format"]["mime_type"], "application/json")
+
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["ticker"], "1519")
+        self.assertEqual(rows[0]["gain"], 3285)
+        self.assertEqual(rows[1]["ticker"], "2308")
+        self.assertEqual(rows[1]["marketValue"], 35640)
+        self.assertAlmostEqual(rows[1]["costPrice"], 1420.64, places=2)
+        self.assertEqual(rows[1]["gain"], 35640 - 46881)
+        self.assertEqual(rows[2]["ticker"], "00878")
+
+    def test_http_ocr_endpoint_returns_503_when_unconfigured_and_200_when_configured(self):
+        orig_key = os.environ.pop("GEMINI_API_KEY", None)
+        orig_extractor = web_server.extract_holdings_with_gemini
+        server = web_server.ThreadingHTTPServer(("127.0.0.1", 0), web_server.Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/ocr",
+                data=b"\xff\xd8\xfftest",
+                headers={"Content-Type": "image/jpeg"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 503)
+
+            os.environ["GEMINI_API_KEY"] = "fake-key"
+            web_server.extract_holdings_with_gemini = lambda data, mime: (
+                [{"name": "台積電", "ticker": "2330", "shares": 57, "price": 2135, "costPrice": 1394.88, "cost": 79508, "marketValue": 121695, "gain": 41771, "returnPct": 52.54, "todayGain": 0, "todayReturnPct": 0, "gain20d": 0}],
+                "gemini-helium",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                payload = json.load(resp)
+            self.assertEqual(payload["engine"], "gemini")
+            self.assertEqual(payload["model"], "gemini-helium")
+            self.assertEqual(payload["rows"][0]["ticker"], "2330")
+        finally:
+            server.shutdown()
+            server.server_close()
+            web_server.extract_holdings_with_gemini = orig_extractor
+            if orig_key is None:
+                os.environ.pop("GEMINI_API_KEY", None)
+            else:
+                os.environ["GEMINI_API_KEY"] = orig_key
 
 
 if __name__ == "__main__":
