@@ -60,7 +60,7 @@ function formatQuoteLabel(date,quoteTime){
 }
 let rows=loadLastResult();
 let sortState={key:null,direction:'desc'};
-const $=s=>document.querySelector(s), fmt=n=>Math.round(n).toLocaleString('zh-TW'), money=n=>`${n<0?'−':'+'}NT$${fmt(Math.abs(n))}`, esc=s=>String(s).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=s=>document.querySelector(s), fmt=n=>Math.round(n).toLocaleString('zh-TW'), money=n=>`${n<0?'−':'+'}NT$${fmt(Math.abs(n))}`, cellMoney=n=>`${n<0?'−':'+'}<span class="cur">NT$</span>${fmt(Math.abs(n))}`, esc=s=>String(s).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 function render(){
   const totals=rows.reduce((a,r)=>({market:a.market+r.marketValue,cost:a.cost+r.cost,gain:a.gain+r.gain,today:a.today+r.todayGain}),{market:0,cost:0,gain:0,today:0});
@@ -71,7 +71,7 @@ function render(){
   const todayNote=$('#metricTodayNote');
   if(todayNote)todayNote.textContent=priceMeta.priorDate?`相對 ${priceMeta.priorDate} 收盤`:'相對昨日收盤';
   const displayRows=sortState.key?[...rows].sort((a,b)=>((Number(a[sortState.key])||0)-(Number(b[sortState.key])||0))*(sortState.direction==='asc'?1:-1)):rows;
-  $('#resultBody').innerHTML=rows.length?displayRows.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.ticker)}</td><td>${fmt(r.shares)}</td><td>${fmt(r.marketValue)}</td><td class="${r.todayGain>=0?'positive':'negative'}">${money(r.todayGain)}</td><td class="${(r.todayReturnPct||0)>=0?'positive':'negative'}">${(r.todayReturnPct||0)>=0?'+':''}${(r.todayReturnPct||0).toFixed(2)}%</td><td>${r.price.toLocaleString()}</td><td>${fmt(r.cost)}</td><td class="${r.gain>=0?'positive':'negative'}">${money(r.gain)}</td><td class="${r.returnPct>=0?'positive':'negative'}">${r.returnPct>=0?'+':''}${r.returnPct.toFixed(2)}%</td><td class="${r.gain20d>=0?'positive':'negative'}">${money(r.gain20d)}</td></tr>`).join(''):'<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:36px">請先上傳證券庫存截圖</td></tr>';
+  $('#resultBody').innerHTML=rows.length?displayRows.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.ticker)}</td><td>${fmt(r.shares)}</td><td>${fmt(r.marketValue)}</td><td class="${r.todayGain>=0?'positive':'negative'}">${cellMoney(r.todayGain)}</td><td class="${(r.todayReturnPct||0)>=0?'positive':'negative'}">${(r.todayReturnPct||0)>=0?'+':''}${(r.todayReturnPct||0).toFixed(2)}%</td><td>${r.price.toLocaleString()}</td><td>${fmt(r.cost)}</td><td class="${r.gain>=0?'positive':'negative'}">${cellMoney(r.gain)}</td><td class="${r.returnPct>=0?'positive':'negative'}">${r.returnPct>=0?'+':''}${r.returnPct.toFixed(2)}%</td><td class="${r.gain20d>=0?'positive':'negative'}">${cellMoney(r.gain20d)}</td></tr>`).join(''):'<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:36px">請先上傳證券庫存截圖</td></tr>';
   document.querySelectorAll('[data-sort-col]').forEach(th=>{const active=th.dataset.sortCol===sortState.key;th.setAttribute('aria-sort',active?(sortState.direction==='asc'?'ascending':'descending'):'none');th.querySelector('span').textContent=active?(sortState.direction==='asc'?'↑':'↓'):'↕'});
   drawPie(rows); drawHistory();
 }
