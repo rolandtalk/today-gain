@@ -74,6 +74,7 @@ GEMINI_OCR_PROMPT = (
 
 _CACHE_LOCK = threading.Lock()
 _LIVE_CACHE: dict[str, tuple[float, dict]] = {}
+_KLINE_CACHE: dict[str, tuple[float, dict]] = {}
 _SUFFIX_CACHE: dict[str, str] = {}
 
 
@@ -403,6 +404,129 @@ def fetch_yahoo_ticker(ticker: str, preferred_exchange: str | None = None) -> di
     return None
 
 
+def fetch_kline(
+    ticker: str,
+    *,
+    preferred_exchange: str | None = None,
+    market_db_path: Path | None = None,
+    getter=_http_get_json,
+    use_cache: bool = True,
+) -> dict | None:
+    if use_cache:
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            cached = _KLINE_CACHE.get(ticker)
+            if cached and now - cached[0] < LIVE_CACHE_TTL_SECONDS:
+                return cached[1]
+            remembered = _SUFFIX_CACHE.get(ticker)
+    else:
+        remembered = None
+
+    if not preferred_exchange and not remembered:
+        db_path = MARKET_DB_PATH if market_db_path is None else market_db_path
+        _, _, hints = _read_sqlite_market_data(db_path, [ticker], today_taipei())
+        preferred_exchange = hints.get(ticker)
+
+    if remembered:
+        suffixes = [remembered, ".TWO" if remembered == ".TW" else ".TW"]
+    elif preferred_exchange == "otc":
+        suffixes = [".TWO", ".TW"]
+    else:
+        suffixes = [".TW", ".TWO"]
+
+    for suffix in suffixes:
+        for host in YAHOO_HOSTS:
+            url = f"https://{host}/v8/finance/chart/{ticker}{suffix}?range=1y&interval=1d"
+            try:
+                data = getter(url, timeout=10.0)
+            except Exception:
+                continue
+            results = (data.get("chart") or {}).get("result") or []
+            if not results:
+                break
+            item = results[0]
+            meta = item.get("meta") or {}
+            timestamps = item.get("timestamp") or []
+            quote = ((item.get("indicators") or {}).get("quote") or [{}])[0]
+            opens = quote.get("open") or []
+            highs = quote.get("high") or []
+            lows = quote.get("low") or []
+            closes = quote.get("close") or []
+            volumes = quote.get("volume") or []
+
+            by_date: dict[str, dict] = {}
+            for ts, o, h, l, c, v in zip(timestamps, opens, highs, lows, closes, volumes):
+                close_val = _parse_positive_float(c)
+                if close_val is None:
+                    continue
+                trade_date = datetime.fromtimestamp(int(ts), TAIPEI).date().isoformat()
+                open_val = _parse_positive_float(o)
+                high_val = _parse_positive_float(h)
+                low_val = _parse_positive_float(l)
+                vol_val = None
+                if v is not None and not isinstance(v, bool):
+                    try:
+                        parsed_v = int(v)
+                        if parsed_v >= 0:
+                            vol_val = parsed_v
+                    except (TypeError, ValueError):
+                        pass
+                by_date[trade_date] = {
+                    "date": trade_date,
+                    "open": round(open_val, 4) if open_val is not None else None,
+                    "high": round(high_val, 4) if high_val is not None else None,
+                    "low": round(low_val, 4) if low_val is not None else None,
+                    "close": round(close_val, 4),
+                    "volume": vol_val,
+                }
+
+            market_price = _parse_positive_float(meta.get("regularMarketPrice"))
+            market_ts = meta.get("regularMarketTime")
+            quote_time = None
+            quote_date = None
+            if market_ts:
+                market_dt = datetime.fromtimestamp(int(market_ts), TAIPEI)
+                quote_date = market_dt.date().isoformat()
+                quote_time = market_dt.isoformat(timespec="seconds")
+            if market_price is not None and quote_date:
+                rounded_price = round(market_price, 4)
+                existing = by_date.get(quote_date)
+                if existing:
+                    existing["close"] = rounded_price
+                    if existing["high"] is not None:
+                        existing["high"] = max(existing["high"], rounded_price)
+                    if existing["low"] is not None:
+                        existing["low"] = min(existing["low"], rounded_price)
+                else:
+                    by_date[quote_date] = {
+                        "date": quote_date,
+                        "open": rounded_price,
+                        "high": rounded_price,
+                        "low": rounded_price,
+                        "close": rounded_price,
+                        "volume": None,
+                    }
+
+            bars = [by_date[d] for d in sorted(by_date)]
+            if not bars:
+                break
+
+            result = {
+                "ticker": ticker,
+                "symbol": f"{ticker}{suffix}",
+                "as_of": bars[-1]["date"],
+                "quote_time": quote_time,
+                "current_price": round(market_price, 4) if market_price is not None else bars[-1]["close"],
+                "bars": bars,
+            }
+            if use_cache:
+                with _CACHE_LOCK:
+                    _KLINE_CACHE[ticker] = (time.monotonic(), result)
+                    _SUFFIX_CACHE[ticker] = suffix
+            return result
+    return None
+
+
 def fetch_twse_mis_quotes(tickers: list[str], exchange_hints: dict[str, str]) -> dict[str, dict]:
     if not tickers:
         return {}
@@ -713,6 +837,15 @@ class Handler(SimpleHTTPRequestHandler):
                 200,
                 {"ok": True, "stored_images": count, "gemini_configured": bool(gemini_api_key())},
             )
+        if parsed.path == "/api/kline":
+            query = parse_qs(parsed.query)
+            ticker = query.get("ticker", [""])[0].strip().upper()
+            if not TICKER_RE.fullmatch(ticker):
+                return self.send_json(400, {"error": "invalid_ticker"})
+            data = fetch_kline(ticker)
+            if not data:
+                return self.send_json(404, {"error": "kline_unavailable"})
+            return self.send_json(200, data)
         if parsed.path == "/api/prices":
             query = parse_qs(parsed.query)
             raw_tickers = query.get("tickers", [""])[0].split(",")

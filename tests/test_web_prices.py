@@ -414,5 +414,75 @@ class GeminiOcrTests(unittest.TestCase):
                 os.environ["GEMINI_API_KEY"] = orig_key
 
 
+class KlineTests(unittest.TestCase):
+    def test_fetch_kline_builds_ohlcv_bars_and_applies_live_market_price(self):
+        def fake_getter(url, timeout=10.0):
+            if "3131.TW?" in url:
+                return {"chart": {"result": []}}
+            return {
+                "chart": {
+                    "result": [
+                        {
+                            "meta": {
+                                "regularMarketPrice": 1155.0,
+                                "regularMarketTime": 1798597200,  # 2026-12-30 10:20+08:00
+                            },
+                            "timestamp": [1798506000, 1798592400],  # 2026-12-29, 2026-12-30
+                            "indicators": {
+                                "quote": [
+                                    {
+                                        "open": [1100.0, 1140.0],
+                                        "high": [1145.0, 1150.0],
+                                        "low": [1090.0, 1120.0],
+                                        "close": [1130.0, 1145.0],
+                                        "volume": [120000, 85000],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+
+        res = web_server.fetch_kline("3131", getter=fake_getter, use_cache=False)
+        self.assertIsNotNone(res)
+        self.assertEqual(res["symbol"], "3131.TWO")
+        self.assertEqual(len(res["bars"]), 2)
+        self.assertEqual(res["bars"][-1]["close"], 1155.0)
+        self.assertEqual(res["bars"][-1]["high"], 1155.0)
+        self.assertEqual(res["bars"][-1]["volume"], 85000)
+
+    def test_http_kline_endpoint_validates_ticker_and_returns_bars(self):
+        orig_fetch = web_server.fetch_kline
+        web_server.fetch_kline = lambda ticker: {
+            "ticker": ticker,
+            "symbol": f"{ticker}.TW",
+            "as_of": "2026-12-30",
+            "quote_time": "2026-12-30T10:15:00+08:00",
+            "current_price": 2145.0,
+            "bars": [
+                {"date": "2026-12-29", "open": 2130.0, "high": 2150.0, "low": 2120.0, "close": 2140.0, "volume": 10000},
+                {"date": "2026-12-30", "open": 2135.0, "high": 2145.0, "low": 2130.0, "close": 2145.0, "volume": 8000},
+            ],
+        }
+        server = web_server.ThreadingHTTPServer(("127.0.0.1", 0), web_server.Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/kline?ticker=bad", timeout=5)
+            self.assertEqual(ctx.exception.code, 400)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/kline?ticker=2330", timeout=5) as resp:
+                data = json.load(resp)
+            self.assertEqual(data["symbol"], "2330.TW")
+            self.assertEqual(len(data["bars"]), 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+            web_server.fetch_kline = orig_fetch
+
+
 if __name__ == "__main__":
     unittest.main()

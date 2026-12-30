@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=1">
   <link rel="manifest" href="site.webmanifest?v=2">
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
-  <link rel="stylesheet" href="styles.css?v=13">
+  <link rel="stylesheet" href="styles.css?v=14">
 </head>
 <body>
   <header class="topbar">
@@ -121,6 +121,53 @@
     </div>
   </dialog>
 
+  <dialog id="klineDialog" class="kline-dialog">
+    <div class="kline-shell">
+      <div class="kline-head">
+        <div>
+          <p class="eyebrow" id="klineTicker">K-CURVE</p>
+          <h2 id="klineTitle">日K線圖</h2>
+          <p class="kline-sub" id="klineSub">日K線、均線、成交量與 MACD</p>
+        </div>
+        <button id="klineClose" type="button" aria-label="關閉K線圖">×</button>
+      </div>
+      <div id="klineSummary" class="kline-summary"></div>
+      <div class="kline-card">
+        <div class="kline-top">
+          <div class="range-controls kline-periods" role="group" aria-label="K線期間">
+            <button type="button" data-kdays="20">20D</button>
+            <button type="button" data-kdays="60" class="active">60D</button>
+            <button type="button" data-kdays="120">120D</button>
+          </div>
+          <span id="klineRangeLabel" class="kline-range" aria-live="polite">載入中…</span>
+        </div>
+        <div class="kline-legend">
+          <div id="klineMaControls" class="kline-ma-controls" role="group" aria-label="移動平均線"></div>
+          <div class="kline-ind-legend">
+            <span><i style="background:#eef8f3"></i>MACD</span>
+            <span><i style="background:#ff879e"></i>Signal</span>
+          </div>
+        </div>
+        <div class="kline-canvas-wrap">
+          <canvas id="klineCanvas" role="img" aria-label="個股日K線、均線、成交量與 MACD"></canvas>
+          <div id="klineState" class="kline-state" hidden>正在載入日K線…</div>
+        </div>
+        <div class="kline-inspect">
+          <div class="kline-slider-row">
+            <label for="klineSlider" id="klineDate">—</label>
+            <input id="klineSlider" type="range" min="0" max="0" value="0" aria-label="檢視交易日">
+          </div>
+          <div id="klineOhlc" class="kline-ohlc"></div>
+          <div id="klineIndReadout" class="kline-ind-readout"></div>
+        </div>
+      </div>
+      <div class="kline-footer">
+        <span id="klineFootnote" class="kline-footnote"></span>
+        <a id="klineExternalLink" class="ghost-button kline-ext" href="#" target="_blank" rel="noopener noreferrer">在 Yahoo 股市查看 ↗</a>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="editDialog">
     <form method="dialog">
       <div class="dialog-head"><div><p class="eyebrow">VERIFY OCR</p><h2>核對辨識結果</h2></div><button value="cancel" aria-label="關閉">×</button></div>
@@ -131,6 +178,6 @@
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="app.js?v=35"></script>
+  <script src="app.js?v=36"></script>
 </body>
 </html>

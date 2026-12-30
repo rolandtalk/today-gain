@@ -71,7 +71,7 @@ function render(){
   const todayNote=$('#metricTodayNote');
   if(todayNote)todayNote.textContent=priceMeta.priorDate?`相對 ${priceMeta.priorDate} 收盤`:'相對昨日收盤';
   const displayRows=sortState.key?[...rows].sort((a,b)=>((Number(a[sortState.key])||0)-(Number(b[sortState.key])||0))*(sortState.direction==='asc'?1:-1)):rows;
-  $('#resultBody').innerHTML=rows.length?displayRows.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.ticker)}</td><td>${fmt(r.shares)}</td><td>${fmt(r.marketValue)}</td><td class="${r.todayGain>=0?'positive':'negative'}">${cellMoney(r.todayGain)}</td><td class="${(r.todayReturnPct||0)>=0?'positive':'negative'}">${(r.todayReturnPct||0)>=0?'+':''}${(r.todayReturnPct||0).toFixed(2)}%</td><td>${r.price.toLocaleString()}</td><td>${fmt(r.cost)}</td><td class="${r.gain>=0?'positive':'negative'}">${cellMoney(r.gain)}</td><td class="${r.returnPct>=0?'positive':'negative'}">${r.returnPct>=0?'+':''}${r.returnPct.toFixed(2)}%</td><td class="${r.gain20d>=0?'positive':'negative'}">${cellMoney(r.gain20d)}</td></tr>`).join(''):'<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:36px">請先上傳證券庫存截圖</td></tr>';
+  $('#resultBody').innerHTML=rows.length?displayRows.map(r=>`<tr><td><button type="button" class="stock-link" data-kline-ticker="${esc(r.ticker)}" aria-label="查看 ${esc(r.name)} (${esc(r.ticker)}) 日K線圖">${esc(r.name)}</button></td><td>${esc(r.ticker)}</td><td>${fmt(r.shares)}</td><td>${fmt(r.marketValue)}</td><td class="${r.todayGain>=0?'positive':'negative'}">${cellMoney(r.todayGain)}</td><td class="${(r.todayReturnPct||0)>=0?'positive':'negative'}">${(r.todayReturnPct||0)>=0?'+':''}${(r.todayReturnPct||0).toFixed(2)}%</td><td>${r.price.toLocaleString()}</td><td>${fmt(r.cost)}</td><td class="${r.gain>=0?'positive':'negative'}">${cellMoney(r.gain)}</td><td class="${r.returnPct>=0?'positive':'negative'}">${r.returnPct>=0?'+':''}${r.returnPct.toFixed(2)}%</td><td class="${r.gain20d>=0?'positive':'negative'}">${cellMoney(r.gain20d)}</td></tr>`).join(''):'<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:36px">請先上傳證券庫存截圖</td></tr>';
   document.querySelectorAll('[data-sort-col]').forEach(th=>{const active=th.dataset.sortCol===sortState.key;th.setAttribute('aria-sort',active?(sortState.direction==='asc'?'ascending':'descending'):'none');th.querySelector('span').textContent=active?(sortState.direction==='asc'?'↑':'↓'):'↕'});
   drawPie(rows); drawHistory();
 }
@@ -332,7 +332,239 @@ function parseNumericRows(text,tickers){
   }
   const knownTickers=tickers.filter(t=>knownNames[t]),aligned=tickers.length>found.length&&knownTickers.length===found.length?knownTickers:tickers,out=found.map((r,i)=>{const ticker=aligned[i]||'',name=knownNames[ticker]||`台股 ${ticker||'待確認'}`,gain=Number.isFinite(r.gain)?r.gain:r.marketValue-r.cost;return {...r,name,ticker,gain,returnPct:r.cost?gain/r.cost*100:0,todayGain:0,todayReturnPct:0,gain20d:0}});return {rows:out,complete:out.length===aligned.length&&out.every(r=>r.ticker)};
 }
-addEventListener('resize',()=>{drawHistory();drawPie(rows)});
+const KLINE_AVERAGES=[[3,'#46d7f4'],[5,'#ffcb72'],[20,'#83bbff'],[60,'#c6abff'],[120,'#a9c7c6']];
+const KLINE_COLORS={ink:'#eef8f3',muted:'#91a59c',grid:'#254038',up:'#63e7b8',down:'#ff879e',close:'#46d7f4'};
+const klineCache=new Map();
+const klineDialog=$('#klineDialog');
+let klineState={ticker:null,detail:null,bars:[],days:60,selection:null,enabled:new Set([5,20,60,120]),reqId:0};
+
+function calcKlineIndicators(raw){
+  if(!raw||!raw.length)return [];
+  const sum=[0];
+  let ema12=raw[0].close,ema26=ema12,signal=0;
+  return raw.map((bar,index)=>{
+    ema12+=(bar.close-ema12)*2/13;
+    ema26+=(bar.close-ema26)*2/27;
+    const macd=ema12-ema26;
+    signal+=(macd-signal)*2/10;
+    const end=index+1;
+    sum.push(sum[index]+bar.close);
+    return {
+      ...bar,macd,signal,histogram:macd-signal,
+      averages:KLINE_AVERAGES.map(([w])=>end>=w?(sum[end]-sum[end-w])/w:null),
+      hasCandle:[bar.open,bar.high,bar.low].every(Number.isFinite),
+      hasVolume:Number.isFinite(bar.volume)
+    };
+  });
+}
+function klineVolLabel(v){
+  if(v==null||!Number.isFinite(v))return '—';
+  if(v>=1e9)return `${(v/1e9).toFixed(2)}B`;
+  if(v>=1e6)return `${(v/1e6).toFixed(1)}M`;
+  if(v>=1e3)return `${(v/1e3).toFixed(1)}K`;
+  return String(v);
+}
+function klinePriceLabel(v){
+  if(v==null||!Number.isFinite(v))return '—';
+  return v.toLocaleString('zh-TW',{minimumFractionDigits:v<100?2:v<1000?1:0,maximumFractionDigits:2});
+}
+function klineChartLeft(view){
+  return view.some(b=>b.close>=1000)?58:48;
+}
+function klineSessionAt(view,width,offset){
+  const left=klineChartLeft(view);
+  const idx=Math.floor((offset-left)*view.length/Math.max(1,width-9-left));
+  return Math.max(0,Math.min(view.length-1,idx));
+}
+function renderKlineMaControls(){
+  const host=$('#klineMaControls');
+  if(!host)return;
+  const total=klineState.bars.length;
+  host.innerHTML=KLINE_AVERAGES.map(([w,color])=>{
+    const disabled=total<w;
+    const on=klineState.enabled.has(w)&&!disabled;
+    return `<button type="button" class="kline-ma-btn" data-ma="${w}" aria-pressed="${on}"${disabled?' disabled':''} style="${on?`color:${color}`:''}"><i></i>MA${w}</button>`;
+  }).join('');
+  host.querySelectorAll('[data-ma]').forEach(btn=>btn.onclick=()=>{
+    const w=Number(btn.dataset.ma);
+    if(klineState.enabled.has(w))klineState.enabled.delete(w);
+    else klineState.enabled.add(w);
+    renderKlineMaControls();
+    drawKlineChart();
+  });
+}
+function drawKlineChart(){
+  const canvas=$('#klineCanvas');
+  if(!canvas||!klineDialog?.open)return;
+  const view=klineState.bars.slice(-klineState.days);
+  if(!view.length)return;
+  const last=view.length-1;
+  const active=Math.max(0,Math.min(klineState.selection??last,last));
+  const bar=view[active];
+
+  $('#klineRangeLabel').textContent=`${view[0].date} – ${view[last].date}`;
+  const slider=$('#klineSlider');
+  if(slider){slider.max=String(last);slider.value=String(active);slider.disabled=last===0}
+  $('#klineDate').textContent=bar.date;
+  $('#klineOhlc').innerHTML=[['開盤',bar.open],['最高',bar.high],['最低',bar.low],['收盤',bar.close]]
+    .map(([label,val])=>`<div><span>${label}</span><strong>${klinePriceLabel(val)}</strong></div>`).join('');
+  const maReadout=KLINE_AVERAGES.map(([w,color],idx)=>{
+    if(!klineState.enabled.has(w)||bar.averages[idx]==null)return '';
+    return `<span style="color:${color}">MA${w} ${klinePriceLabel(bar.averages[idx])}</span>`;
+  }).filter(Boolean).join('');
+  $('#klineIndReadout').innerHTML=`<span>量 ${klineVolLabel(bar.volume)}</span><span>MACD ${bar.macd.toFixed(2)}</span><span style="color:${KLINE_COLORS.down}">Signal ${bar.signal.toFixed(2)}</span>${maReadout}`;
+
+  const rect=canvas.getBoundingClientRect();
+  if(rect.width<80||rect.height<100)return;
+  const dpr=devicePixelRatio||1,width=rect.width,height=rect.height;
+  if(canvas.width!==Math.round(width*dpr))canvas.width=Math.round(width*dpr);
+  if(canvas.height!==Math.round(height*dpr))canvas.height=Math.round(height*dpr);
+  const ctx=canvas.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,width,height);
+  ctx.font='11px -apple-system, BlinkMacSystemFont, sans-serif';
+
+  const line=(x1,y1,x2,y2,color)=>{ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()};
+  const label=(text,xPos,yPos,align='left')=>{ctx.fillStyle=KLINE_COLORS.muted;ctx.textAlign=align;ctx.fillText(text,xPos,yPos)};
+  const scale=(min,max,top,bottom)=>v=>bottom-(v-min)/(max-min||1)*(bottom-top);
+  const left=klineChartLeft(view),right=width-9,step=(right-left)/view.length,x=i=>left+(i+.5)*step;
+  const curve=(getVal,yFn,color)=>{
+    ctx.strokeStyle=color;ctx.lineWidth=1.4;ctx.beginPath();let cont=false;
+    view.forEach((b,i)=>{const v=getVal(b);if(v==null||!Number.isFinite(v)){cont=false;return}if(cont)ctx.lineTo(x(i),yFn(v));else ctx.moveTo(x(i),yFn(v));cont=true});
+    ctx.stroke();ctx.lineWidth=1;
+  };
+
+  const priceTop=22,priceBottom=Math.round(height*.53);
+  const volumeTop=priceBottom+26,volumeBottom=Math.round(height*.72);
+  const macdTop=volumeBottom+26,macdBottom=height-20;
+
+  const prices=view.flatMap(b=>[b.close,b.low,b.high,...b.averages.filter((_,i)=>klineState.enabled.has(KLINE_AVERAGES[i][0]))].filter(v=>v!=null&&Number.isFinite(v)));
+  const low=Math.min(...prices),high=Math.max(...prices);
+  const pad=Math.max((high-low)*.045,high*.002);
+  const priceY=scale(low-pad,high+pad,priceTop,priceBottom);
+  const volMax=Math.max(1,...view.map(b=>b.volume??0));
+  const volumeY=scale(0,volMax,volumeTop,volumeBottom);
+  const macdMax=Math.max(.01,...view.flatMap(b=>[Math.abs(b.macd),Math.abs(b.signal),Math.abs(b.histogram)]));
+  const macdY=scale(-macdMax,macdMax,macdTop,macdBottom),zero=macdY(0);
+  const hasCandles=view.some(b=>b.hasCandle),hasVol=view.some(b=>b.hasVolume);
+
+  label(hasCandles?'日K · TWD':'收盤價 · TWD',left,13);
+  label(hasVol?'成交量':'成交量無資料',left,volumeTop-7);
+  label('MACD (12, 26, 9)',left,macdTop-7);
+
+  for(let i=0;i<=4;i++){
+    const v=low+(high-low)*i/4,yy=priceY(v);
+    if(i&&low===high)break;
+    line(left,yy,right,yy,KLINE_COLORS.grid);
+    label(v.toFixed(high>=1000?0:high>=100?1:2),left-5,yy+4,'right');
+  }
+  line(left,volumeBottom,right,volumeBottom,KLINE_COLORS.grid);
+  if(hasVol)label(klineVolLabel(volMax),left-5,volumeTop+4,'right');
+  line(left,zero,right,zero,KLINE_COLORS.grid);
+  label('0',left-5,zero+4,'right');
+
+  const barW=Math.max(1,Math.min(12,step*.65));
+  view.forEach((b,i)=>{
+    const cx=x(i),ref=b.open??view[i-1]?.close??b.close,col=b.close>=ref?KLINE_COLORS.up:KLINE_COLORS.down;
+    if(b.hasCandle){
+      line(cx,priceY(b.high),cx,priceY(b.low),col);
+      const top=Math.min(priceY(b.open),priceY(b.close)),h=Math.max(1,Math.abs(priceY(b.open)-priceY(b.close)));
+      ctx.fillStyle=col;ctx.fillRect(cx-barW/2,top,barW,h);
+    }
+    ctx.globalAlpha=.65;
+    if(b.hasVolume){ctx.fillStyle=col;ctx.fillRect(cx-barW/2,volumeY(b.volume),barW,volumeBottom-volumeY(b.volume))}
+    ctx.fillStyle=b.histogram>=0?KLINE_COLORS.up:KLINE_COLORS.down;
+    const hy=macdY(b.histogram);
+    ctx.fillRect(cx-barW/2,Math.min(hy,zero),barW,Math.abs(hy-zero));
+    ctx.globalAlpha=1;
+  });
+
+  if(!hasCandles)curve(b=>b.close,priceY,KLINE_COLORS.close);
+  KLINE_AVERAGES.forEach(([w,color],idx)=>{if(klineState.enabled.has(w))curve(b=>b.averages[idx],priceY,color)});
+  curve(b=>b.macd,macdY,KLINE_COLORS.ink);
+  curve(b=>b.signal,macdY,KLINE_COLORS.down);
+
+  ctx.setLineDash([3,4]);
+  line(x(active),priceTop,x(active),macdBottom,KLINE_COLORS.muted);
+  ctx.setLineDash([]);
+
+  const ticks=Math.min(view.length,width<440?3:5);
+  for(let i=0;i<ticks;i++){
+    const ti=Math.round(i*(view.length-1)/Math.max(1,ticks-1));
+    const align=i===0?'left':i===ticks-1?'right':'center';
+    label(view[ti].date.slice(5),x(ti),height-5,align);
+  }
+}
+async function openKlineModal(ticker){
+  const row=rows.find(r=>r.ticker===ticker);
+  const name=row?.name||knownNames[ticker]||`台股 ${ticker}`;
+  const reqId=++klineState.reqId;
+  klineState.ticker=ticker;klineState.detail=null;klineState.bars=[];klineState.selection=null;
+  $('#klineTicker').textContent=`${ticker} · K-CURVE`;
+  $('#klineTitle').textContent=`${name} ${ticker}`;
+  $('#klineRangeLabel').textContent='載入中…';
+  $('#klineDate').textContent='—';
+  $('#klineOhlc').innerHTML='';
+  $('#klineIndReadout').innerHTML='';
+  $('#klineFootnote').textContent='';
+  $('#klineExternalLink').href=`https://tw.stock.yahoo.com/quote/${encodeURIComponent(ticker)}.TW`;
+  $('#klineSummary').innerHTML=row
+    ?`<div><span>持股數</span><strong>${fmt(row.shares)} 股</strong></div><div><span>市價</span><strong>NT$${row.price.toLocaleString()}</strong></div><div><span>今日盈虧</span><strong class="${row.todayGain>=0?'positive':'negative'}">${money(row.todayGain)}</strong></div><div><span>未實現損益</span><strong class="${row.gain>=0?'positive':'negative'}">${money(row.gain)}</strong></div>`
+    :'';
+  const stateEl=$('#klineState');
+  stateEl.textContent='正在載入日K線…';stateEl.hidden=false;
+  renderKlineMaControls();
+  if(!klineDialog.open)klineDialog.showModal();
+  try{
+    let detail=klineCache.get(ticker);
+    if(!detail||Date.now()-detail.at>60000){
+      const resp=await fetch(`/api/kline?ticker=${encodeURIComponent(ticker)}`);
+      if(!resp.ok)throw new Error(`kline_${resp.status}`);
+      const data=await resp.json();
+      detail={at:Date.now(),data};
+      klineCache.set(ticker,detail);
+    }
+    if(reqId!==klineState.reqId)return;
+    klineState.detail=detail.data;
+    klineState.bars=calcKlineIndicators(detail.data.bars||[]);
+    if(!klineState.bars.length)throw new Error('empty_kline');
+    stateEl.hidden=true;
+    $('#klineExternalLink').href=`https://tw.stock.yahoo.com/quote/${encodeURIComponent(detail.data.symbol||`${ticker}.TW`)}`;
+    const qLabel=formatQuoteLabel(detail.data.as_of,detail.data.quote_time);
+    $('#klineFootnote').textContent=`資料截至 ${qLabel||detail.data.as_of}（${detail.data.symbol}）`;
+    renderKlineMaControls();
+    requestAnimationFrame(drawKlineChart);
+  }catch(err){
+    if(reqId!==klineState.reqId)return;
+    stateEl.textContent='目前無法載入這檔股票的日K線資料，請稍後再試。';
+    stateEl.hidden=false;
+  }
+}
+$('#resultBody').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-kline-ticker]');
+  if(btn)openKlineModal(btn.dataset.klineTicker);
+});
+$('#klineClose').onclick=()=>klineDialog.close();
+klineDialog.onclick=e=>{if(e.target===klineDialog)klineDialog.close()};
+document.querySelectorAll('[data-kdays]').forEach(btn=>btn.onclick=()=>{
+  klineState.days=Number(btn.dataset.kdays);
+  klineState.selection=null;
+  document.querySelectorAll('[data-kdays]').forEach(b=>b.classList.toggle('active',b===btn));
+  drawKlineChart();
+});
+const klineCanvasEl=$('#klineCanvas');
+const inspectKline=e=>{
+  const view=klineState.bars.slice(-klineState.days);
+  if(!view.length)return;
+  const rect=klineCanvasEl.getBoundingClientRect();
+  klineState.selection=klineSessionAt(view,rect.width,e.clientX-rect.left);
+  drawKlineChart();
+};
+klineCanvasEl.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||e.buttons===1)inspectKline(e)});
+klineCanvasEl.addEventListener('click',inspectKline);
+$('#klineSlider').addEventListener('input',e=>{klineState.selection=Number(e.currentTarget.value);drawKlineChart()});
+
+addEventListener('resize',()=>{drawHistory();drawPie(rows);drawKlineChart()});
 render();
 const restoreHidden=isHiddenPagePersisted();
 if(restoreHidden)openHiddenPage();
